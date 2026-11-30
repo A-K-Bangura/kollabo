@@ -1,27 +1,25 @@
 import { createContext, useContext } from 'react'
 
 /**
- * Who is using this browser, and the one moment the access code is visible.
+ * What this browser remembers, per Collabo.
  *
- * Choosing a member is attribution, not authentication: it is remembered in
- * localStorage for convenience and is deliberately not a login. The plain
- * access code only ever lives in memory here (from create/regenerate until the
- * page reloads); it is never written to storage because the server keeps only
- * a hash.
+ * Choosing a member is attribution, not authentication: it is remembered in localStorage
+ * for convenience (one choice for each Collabo this browser has joined, so switching back
+ * does not ask again) and is deliberately not a login. The plain access code only ever lives
+ * in memory here (from create/regenerate until the page reloads, and only for the Collabo it
+ * belongs to); it is never written to storage because the server keeps only a hash.
  */
-export interface Selection {
-  projectId: string
-  memberId: string
-}
-
 export interface SessionState {
-  selection: Selection | null
-  revealedCode: string | null
+  /** The member this browser chose to act as in a Collabo, if it has chosen. */
+  memberFor: (projectId: string) => string | null
   selectMember: (projectId: string, memberId: string) => void
-  forgetMember: () => void
-  setRevealedCode: (code: string | null) => void
-  /** Forget everything about the current Collabo (on leave or when access is lost). */
-  reset: () => void
+  forgetMember: (projectId: string) => void
+  /** The plain code of ONE Collabo, only between creating/regenerating it and the next reload. */
+  revealedCodeFor: (projectId: string) => string | null
+  revealCode: (projectId: string, code: string) => void
+  clearRevealedCode: () => void
+  /** Forget everything about one Collabo on this device (its member choice and any revealed code). */
+  forget: (projectId: string) => void
 }
 
 export const SessionContext = createContext<SessionState | null>(null)

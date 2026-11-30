@@ -3,60 +3,149 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildClearedSessionCookie,
   buildSessionCookie,
-  createSessionToken,
+  emptyWallet,
+  MAX_COLLABOS,
   readSessionCookie,
-  verifySessionToken,
+  readWallet,
+  signWallet,
+  verifyWallet,
+  withActive,
+  withCollabo,
+  withoutCollabo,
+  withoutExpired,
+  type Wallet,
 } from './session.js'
 
-const PROJECT_ID = '0b9d7f5e-2f1c-4d56-9c6f-6a3c1f0e8a11'
+const A = '0b9d7f5e-2f1c-4d56-9c6f-6a3c1f0e8a11'
+const B = '11111111-1111-4111-8111-111111111111'
+const C = '22222222-2222-4222-8222-222222222222'
 const DAY_MS = 24 * 60 * 60 * 1000
 
 function flipLastCharacter(value: string): string {
   return value.slice(0, -1) + (value.endsWith('A') ? 'B' : 'A')
 }
 
+const sampleWallet = (): Wallet => withCollabo(withCollabo(emptyWallet(), A, 3), B, 1)
+
 describe('session tokens', () => {
-  it('round-trips the project and session version', () => {
-    const token = createSessionToken({ projectId: PROJECT_ID, version: 3 })
-    expect(verifySessionToken(token)).toEqual({ projectId: PROJECT_ID, version: 3 })
+  it('round-trips every Collabo, its version, its expiry and which one is open', () => {
+    const wallet = sampleWallet()
+    const back = verifyWallet(signWallet(wallet))
+    expect(back?.active).toBe(B)
+    expect(back?.entries.map((entry) => [entry.projectId, entry.version])).toEqual([
+      [B, 1],
+      [A, 3],
+    ])
+    // Expiry survives to the second.
+    expect(Math.floor(back!.entries[0]!.expiresAt / 1000)).toBe(Math.floor(wallet.entries[0]!.expiresAt / 1000))
   })
 
-  it('rejects a token whose payload was edited to name another project', () => {
-    const [, signature] = createSessionToken({ projectId: PROJECT_ID, version: 1 }).split('.')
-    const forgedPayload = Buffer.from(
-      JSON.stringify({
-        p: '11111111-1111-4111-8111-111111111111',
-        v: 1,
-        exp: Math.floor(Date.now() / 1000) + 1000,
-      }),
+  it('rejects a token whose payload was edited to add or swap a Collabo', () => {
+    const [, signature] = signWallet(withCollabo(emptyWallet(), A, 1)).split('.')
+    const forged = Buffer.from(
+      JSON.stringify({ a: B, w: [[B, 1, Math.floor(Date.now() / 1000) + 1000]] }),
     ).toString('base64url')
-    expect(verifySessionToken(`${forgedPayload}.${signature}`)).toBeNull()
+    expect(verifyWallet(`${forged}.${signature}`)).toBeNull()
   })
 
   it('rejects a tampered signature', () => {
-    const token = createSessionToken({ projectId: PROJECT_ID, version: 1 })
-    expect(verifySessionToken(flipLastCharacter(token))).toBeNull()
+    expect(verifyWallet(flipLastCharacter(signWallet(sampleWallet())))).toBeNull()
   })
 
   it('rejects a token signed with a different secret', () => {
     const payload = Buffer.from(
-      JSON.stringify({ p: PROJECT_ID, v: 1, exp: Math.floor(Date.now() / 1000) + 1000 }),
+      JSON.stringify({ a: A, w: [[A, 1, Math.floor(Date.now() / 1000) + 1000]] }),
     ).toString('base64url')
     const signature = createHmac('sha256', 'some-other-secret-that-is-long-enough!!').update(payload).digest('base64url')
-    expect(verifySessionToken(`${payload}.${signature}`)).toBeNull()
-  })
-
-  it('rejects expired tokens', () => {
-    const issuedAt = Date.now()
-    const token = createSessionToken({ projectId: PROJECT_ID, version: 1 }, issuedAt)
-    expect(verifySessionToken(token, issuedAt + 29 * DAY_MS)).not.toBeNull()
-    expect(verifySessionToken(token, issuedAt + 31 * DAY_MS)).toBeNull()
+    expect(verifyWallet(`${payload}.${signature}`)).toBeNull()
   })
 
   it('rejects garbage without throwing', () => {
     for (const junk of ['', 'abc', '.', 'a.b.c', 'not-base64.!!!', '{}.{}']) {
-      expect(verifySessionToken(junk)).toBeNull()
+      expect(verifyWallet(junk)).toBeNull()
     }
+  })
+
+  it('still honours a session issued before one browser could hold several Collabos', () => {
+    // Exactly what the previous version signed: one project, its version, an expiry.
+    const exp = Math.floor(Date.now() / 1000) + 1000
+    const payload = Buffer.from(JSON.stringify({ p: A, v: 4, exp })).toString('base64url')
+    const secret = process.env.SESSION_SECRET!
+    const signature = createHmac('sha256', secret).update(payload).digest('base64url')
+
+    const wallet = verifyWallet(`${payload}.${signature}`)
+    expect(wallet).toEqual({ active: A, entries: [{ projectId: A, version: 4, expiresAt: exp * 1000 }] })
+  })
+
+  it('ignores an "open" Collabo that is not one of the entries', () => {
+    const exp = Math.floor(Date.now() / 1000) + 1000
+    const payload = Buffer.from(JSON.stringify({ a: C, w: [[A, 1, exp]] })).toString('base64url')
+    const signature = createHmac('sha256', process.env.SESSION_SECRET!).update(payload).digest('base64url')
+    expect(verifyWallet(`${payload}.${signature}`)?.active).toBeNull()
+  })
+})
+
+describe('the set of Collabos in a browser', () => {
+  it('opens a newly entered Collabo and puts it first', () => {
+    const wallet = sampleWallet()
+    expect(wallet.active).toBe(B)
+    expect(wallet.entries.map((entry) => entry.projectId)).toEqual([B, A])
+  })
+
+  it('entering a code again refreshes that Collabo (new version, new 30 days) instead of duplicating it', () => {
+    const now = Date.now()
+    const first = withCollabo(emptyWallet(), A, 1, now)
+    const later = withCollabo(withCollabo(first, B, 1, now), A, 2, now + 5 * DAY_MS)
+    expect(later.entries).toHaveLength(2)
+    expect(later.entries[0]).toMatchObject({ projectId: A, version: 2 })
+    expect(later.entries[0]!.expiresAt).toBe(now + 35 * DAY_MS)
+    expect(later.active).toBe(A)
+  })
+
+  it('switching changes which is open and the order, but never extends or alters an entry', () => {
+    const wallet = sampleWallet()
+    const switched = withActive(wallet, A)
+    expect(switched.active).toBe(A)
+    expect(switched.entries.map((entry) => entry.projectId)).toEqual([A, B])
+    expect(switched.entries.find((entry) => entry.projectId === A)).toEqual(
+      wallet.entries.find((entry) => entry.projectId === A),
+    )
+    // Not a Collabo it is in: nothing happens.
+    expect(withActive(wallet, C)).toBe(wallet)
+  })
+
+  it('forgets one Collabo and leaves the others; forgetting the open one leaves none open', () => {
+    const wallet = sampleWallet()
+    const withoutA = withoutCollabo(wallet, A)
+    expect(withoutA.entries.map((entry) => entry.projectId)).toEqual([B])
+    expect(withoutA.active).toBe(B)
+    const withoutB = withoutCollabo(wallet, B)
+    expect(withoutB.active).toBeNull()
+    expect(withoutB.entries.map((entry) => entry.projectId)).toEqual([A])
+  })
+
+  it('removes only entries that have expired, each on its own clock', () => {
+    const now = Date.now()
+    const wallet = withCollabo(withCollabo(emptyWallet(), A, 1, now), B, 1, now + 20 * DAY_MS)
+    const later = withoutExpired(wallet, now + 31 * DAY_MS)
+    expect(later.entries.map((entry) => entry.projectId)).toEqual([B])
+    expect(later.active).toBe(B)
+    expect(withoutExpired(wallet, now + 51 * DAY_MS)).toEqual(emptyWallet())
+  })
+
+  it('holds a bounded number, forgetting the least recently used, and still fits in a cookie', () => {
+    let wallet = emptyWallet()
+    const ids = Array.from({ length: MAX_COLLABOS + 5 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`)
+    for (const id of ids) wallet = withCollabo(wallet, id, 9999)
+    expect(wallet.entries).toHaveLength(MAX_COLLABOS)
+    expect(wallet.entries[0]!.projectId).toBe(ids.at(-1))
+    expect(wallet.entries.some((entry) => entry.projectId === ids[0])).toBe(false)
+
+    const cookie = buildSessionCookie(wallet, new Request('https://collabo.test/'))
+    // Browsers accept cookies up to 4096 bytes; stay comfortably inside.
+    expect(cookie.length).toBeLessThan(3000)
+    // And a signed token for a full set of 20 still verifies.
+    expect(verifyWallet(signWallet(wallet))?.entries).toHaveLength(MAX_COLLABOS)
   })
 })
 
@@ -64,33 +153,43 @@ describe('session cookie', () => {
   afterEach(() => vi.unstubAllEnvs())
 
   it('is HttpOnly, SameSite=Strict and scoped to the whole site', () => {
-    const cookie = buildSessionCookie('token', new Request('https://collabo.test/api/session'))
-    expect(cookie).toContain('collabo_session=token')
+    const cookie = buildSessionCookie(sampleWallet(), new Request('https://collabo.test/api/session'))
+    expect(cookie).toMatch(/^collabo_session=[^;]+\.[^;]+;/)
     expect(cookie).toContain('HttpOnly')
     expect(cookie).toContain('SameSite=Strict')
     expect(cookie).toContain('Path=/')
     expect(cookie).toMatch(/Max-Age=\d+/)
   })
 
-  it('is Secure over https and always in production, but works on plain http locally', () => {
-    expect(buildSessionCookie('t', new Request('https://collabo.test/'))).toContain('Secure')
-    expect(buildSessionCookie('t', new Request('http://localhost:5173/'))).not.toContain('Secure')
-
-    vi.stubEnv('NODE_ENV', 'production')
-    expect(buildSessionCookie('t', new Request('http://internal/'))).toContain('Secure')
+  it('lasts as long as the Collabo with the most time left', () => {
+    const now = Date.now()
+    const wallet = withCollabo(withCollabo(emptyWallet(), A, 1, now - 10 * DAY_MS), B, 1, now)
+    const maxAge = Number(/Max-Age=(\d+)/.exec(buildSessionCookie(wallet, new Request('https://collabo.test/'), now))![1])
+    expect(maxAge).toBe(30 * 24 * 60 * 60)
   })
 
-  it('can be cleared', () => {
+  it('is Secure over https and always in production, but works on plain http locally', () => {
+    const wallet = sampleWallet()
+    expect(buildSessionCookie(wallet, new Request('https://collabo.test/'))).toContain('Secure')
+    expect(buildSessionCookie(wallet, new Request('http://localhost:5173/'))).not.toContain('Secure')
+
+    vi.stubEnv('NODE_ENV', 'production')
+    expect(buildSessionCookie(wallet, new Request('http://internal/'))).toContain('Secure')
+  })
+
+  it('is a cleared cookie when no Collabo is left', () => {
+    expect(buildSessionCookie(emptyWallet(), new Request('https://collabo.test/'))).toContain('Max-Age=0')
     const cleared = buildClearedSessionCookie(new Request('https://collabo.test/'))
     expect(cleared).toContain('collabo_session=;')
     expect(cleared).toContain('Max-Age=0')
   })
 
-  it('is found among other cookies', () => {
+  it('is found among other cookies, and an untrustworthy one reads as an empty set', () => {
     const request = new Request('https://collabo.test/', {
       headers: { cookie: 'theme=dark; collabo_session=abc.def; other=1' },
     })
     expect(readSessionCookie(request)).toBe('abc.def')
     expect(readSessionCookie(new Request('https://collabo.test/'))).toBeNull()
+    expect(readWallet(request)).toEqual(emptyWallet())
   })
 })

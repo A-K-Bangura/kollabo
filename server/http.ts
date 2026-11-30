@@ -4,7 +4,6 @@ import { uuidSchema } from '../shared/schemas.js'
 import type { Database } from './db/client.js'
 import { ConfigError } from './env.js'
 import { ApiError, pgErrorCode } from './errors.js'
-import { buildClearedSessionCookie } from './security/session.js'
 
 export interface RequestContext {
   request: Request
@@ -134,8 +133,8 @@ export function assertSameOrigin(request: Request): void {
 
 export function errorResponse(error: unknown, request: Request): Response {
   if (error instanceof ApiError) {
+    // Errors that must change the session cookie (a session that ended) carry their own Set-Cookie.
     const headers = { ...error.headers }
-    const cookies = error.code === 'SESSION_INVALID' ? [buildClearedSessionCookie(request)] : []
     const body: ApiErrorBody = {
       error: {
         code: error.code,
@@ -143,7 +142,7 @@ export function errorResponse(error: unknown, request: Request): Response {
         ...(error.details ? { details: error.details } : {}),
       },
     }
-    return json(body, { status: error.status, headers, cookies })
+    return json(body, { status: error.status, headers })
   }
 
   // Unexpected failure. Log a safe summary only: driver errors can embed query

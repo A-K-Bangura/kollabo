@@ -11,11 +11,11 @@ import { queryKeys } from '@/lib/queryKeys'
 import { router } from './router'
 
 /** Screens that are meant to be seen without a session. */
-const PUBLIC_PATHS = new Set(['/', '/new', '/suspended'])
+const PUBLIC_PATHS = new Set(['/', '/new', '/suspended', '/collabos'])
 
 /** Owns the query client so a lost session can reset everything and return to the front door. */
 function QueryProvider() {
-  const { setRevealedCode } = useSessionState()
+  const { clearRevealedCode } = useSessionState()
   const [queryClient] = useState(createQueryClient)
 
   useEffect(() => {
@@ -30,8 +30,8 @@ function QueryProvider() {
       queryClient.clear()
       // The remembered name stays (it is not a credential, and re-entering the
       // same Collabo should not ask again); the in-memory plain code does not.
-      setRevealedCode(null)
-      toast.error('Your access has ended. Enter the Collabo code again to continue.')
+      clearRevealedCode()
+      toast.error('Your access to this Collabo has ended. Enter its new code, or switch to another Collabo.')
       void router.navigate('/', { replace: true }).finally(() => {
         handling = false
       })
@@ -44,7 +44,7 @@ function QueryProvider() {
       // Nothing from a suspended Collabo should linger on screen; the session itself stays
       // (suspension is temporary), so "Check again" can simply carry on.
       queryClient.clear()
-      setRevealedCode(null)
+      clearRevealedCode()
       void router.navigate('/suspended', { replace: true }).finally(() => {
         handling = false
       })
@@ -112,7 +112,7 @@ function QueryProvider() {
       unsubscribeQueries()
       unsubscribeMutations()
     }
-  }, [queryClient, setRevealedCode])
+  }, [queryClient, clearRevealedCode])
 
   return (
     <QueryClientProvider client={queryClient}>

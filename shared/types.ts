@@ -15,6 +15,21 @@ export interface ProjectDto {
   createdAt: string
 }
 
+/** One Collabo this browser has joined, as listed in the switcher. Never includes the access code. */
+export interface CollaboDto {
+  id: string
+  name: string
+  /** 'suspended' Collabos are still listed (so they come back by themselves) but cannot be opened. */
+  status: Exclude<ProjectStatus, 'deleted'>
+}
+
+export interface CollabosResponse {
+  /** The Collabo this browser is currently inside, or null (for example right after leaving one). */
+  activeProjectId: string | null
+  /** Most recently used first. */
+  collabos: CollaboDto[]
+}
+
 export interface MemberDto {
   id: string
   name: string

@@ -197,6 +197,34 @@ V2 deliberately has **no** WhatsApp/Ziph integration, no credentials, no sends, 
 - Note edits are activity rows too, but nothing is meant to notify on every revision.
 - Contact details and consent are **not** collected: no phone fields exist. A future send needs its own phase: phone collection and verification, consent and opt-out, delivery and error handling.
 
+## Switching between Collabos
+
+Open the **Collabo name** at the top of the app (the sidebar on a computer, the top bar on a phone) to see **Your Collabos**: every Collabo you've joined on this device. **Tap one and you're in; no code.** Someone in several teams enters each code once, ever, on each device. From the same sheet you can join another Collabo with a code or create a new one, and the **✕** beside a name removes it from this device (after asking). If you leave a Collabo, or its access ends, the front door lists the others to tap.
+
+How it works, and what it deliberately doesn't do:
+
+- **Per device, not per person.** There are no accounts, so the list lives in this browser's signed cookie and doesn't follow anyone to another phone or computer. The sheet says so. (A Collabo added to the iPhone Home Screen keeps its own list, separate from Safari.)
+- **Codes are never shown or stored for this.** Switching needs no code because the browser *already proved* it had the code when it joined. The list shows names only. Nothing about it weakens how codes are stored (hash only).
+- **You can only switch to a Collabo your browser really entered a code for.** The cookie is signed, so it can't be edited to add one, and a request for any other id is "not found" whether or not that Collabo exists. Which Collabo a request is about is still taken only from that verified cookie, never from the request.
+- **Each Collabo's access is independent.** Each entry carries its own 30 days (switching does *not* renew it) and the code version it was issued under. A regenerated or rotated code ends that one entry and leaves the others signed in; a suspended Collabo stays in the list marked *Paused*; a deleted one disappears. At most 20 are kept per browser (the least recently used is forgotten).
+- **Nothing leaks between Collabos on screen.** Every cached screen is keyed by its Collabo and dropped when you switch, and "who are you" is remembered separately for each Collabo (so switching back doesn't ask again).
+- **Shared devices:** anyone using the same browser can open any Collabo in its list. Remove the ones you don't want others to open (✕), exactly as you would sign out of an app.
+- Sessions issued before this existed keep working: the old cookie format is still honoured.
+
+## Install as an app (PWA)
+
+Collabo can be installed like an app: **Chrome/Edge** (address-bar install icon or menu → *Install Collabo*), **Android** (menu → *Install app*), **iPhone/iPad** (Share → *Add to Home Screen*). It then opens in its own window with no browser bars and has a home-screen icon, with shortcuts to Today and Tasks.
+
+What the offline support does, and deliberately doesn't do:
+
+- **The app opens without a network.** The page shell and the built scripts and styles are saved, so launching with no signal shows Collabo (and says "Can't reach Collabo…" when you try to do something) instead of the browser's dinosaur page.
+- **No task data is ever saved on the device by the service worker.** Nothing from `/api` is cached, ever. Tasks, notes, names and codes can be private to a team and may sit on a shared phone, and Collabo's rule is that what you see is what you last refreshed, never a silent stale copy. This is checked by a test and a browser run: after using the app, no cache contains an API response, and a signed-in person who goes offline sees an error, not their tasks.
+- **No offline editing or queued changes, and no push notifications.** Those would need sync and conflict handling (and consent for notifications) designed as their own phase.
+- **Updates are offered, not forced.** When a new version is deployed the installed app (or any open tab) shows *"A new version of Collabo is ready"* with a **Reload** button. It never reloads by itself, so nobody loses a half-written note. New versions are looked for whenever the app comes back to the foreground.
+- **iPhone/iPad caveat:** an app added to the Home Screen keeps its own storage, separate from Safari, so you enter the project code again the first time you open it there. The cookie is still per-device and per-Collabo.
+
+How it's built: [`public/manifest.webmanifest`](public/manifest.webmanifest) and the icons in `public/icons/` (the logo mark, plus a padded maskable version for Android), a hand-written worker in [`pwa/sw.js`](pwa/sw.js) (no Workbox dependency; about 100 lines), and a small build step ([`pwa/build-sw.ts`](pwa/build-sw.ts)) that writes `dist/sw.js` with the exact list of built files and a version that changes with any of them. The worker only runs in production builds (never under `npm run dev`). `vercel.json` serves `/sw.js` with `Cache-Control: no-cache` so a deploy is noticed promptly. The admin area is not part of the install download (it is online-only), but is kept for next time once opened.
+
 ## Security model
 
 Collabo uses a shared secret instead of accounts for teams, so that secret is handled carefully, and the admin side is kept entirely separate.
@@ -204,7 +232,7 @@ Collabo uses a shared secret instead of accounts for teams, so that secret is ha
 **Project access**
 - **Codes** come from the OS CSPRNG: 12 characters from a 31-symbol alphabet with no look-alikes (≈59 bits).
 - **Only a keyed hash is stored** (HMAC-SHA-256 under `ACCESS_CODE_PEPPER`), compared in constant time. The raw code is shown once (creation, regeneration, or admin rotation) and never persisted or logged.
-- **Sessions** are HttpOnly, `SameSite=Strict` (`Secure` in production) cookies carrying a signed token for exactly one project plus its `session_version`. Regenerating or rotating the code bumps the version and kills every old session.
+- **Sessions** are one HttpOnly, `SameSite=Strict` (`Secure` in production) cookie carrying a signed list of the Collabos this browser has entered, the one in use, and for each its own expiry and `session_version`. Regenerating or rotating a code bumps that Collabo's version and ends every session for it, without touching the browser's other Collabos. See [Switching between Collabos](#switching-between-collabos).
 - **Project state is enforced on every request:** `suspended` → `423 PROJECT_SUSPENDED` even with a valid cookie; `deleted` → the session is invalid and the code looks wrong.
 - **Isolation:** the project always comes from the verified session or the admin route, never the request body; every query filters on it, and composite foreign keys make the database refuse cross-project links. Tests cover every task, member, activity, note and admin route.
 - **Rate limiting** in Postgres (works across serverless instances): wrong access codes (10 per 15 min per client), new Collabos, wrong admin passwords (per client **and** per account, so guessing spread over many IPs is still limited), and wrong authenticator codes (per client, plus the library's per-account lockout).
@@ -229,7 +257,10 @@ All responses are JSON. Errors always look like `{ "error": { "code": "TASK_CONF
 
 | Route | Purpose |
 | --- | --- |
-| `POST /api/projects` · `POST /api/session` · `DELETE /api/session` · `GET /api/project` · `POST /api/project/regenerate-code` | Create / enter / leave / read / new code (as V1) |
+| `POST /api/projects` · `POST /api/session` · `GET /api/project` · `POST /api/project/regenerate-code` | Create / enter a code (adds to this browser's Collabos and opens it) / read the open one / new code |
+| `GET /api/session` | The Collabos this browser has joined (names and status only; an empty list, not an error, without a cookie) |
+| `POST /api/session/switch` | Open another Collabo this browser already joined (`{ projectId }`; no code) |
+| `DELETE /api/session` · `DELETE /api/session/:projectId` | Leave the open Collabo / forget any one on this browser (others stay) |
 | `GET` / `POST /api/members` | List (including removed) / add one (`name`) or many (`names`) |
 | `PATCH /api/members/:id` | Rename |
 | `POST /api/members/:id/deactivate` | Remove, with `reassignToMemberId` (a member, or `null` = just take them off). `409 MEMBER_HAS_OPEN_TASKS` lists what is at stake. |
@@ -267,6 +298,7 @@ server/            everything it uses
   db/                schema, client, migrations, post-migration verify
   security/          access codes, sessions, rate limiting
 shared/            Zod schemas, DTOs, error codes, and the pure task-progress rules
+pwa/               the service worker and the build step that generates it
 scripts/           operator commands (admin:create, db:v2:verify)
 src/               the React app (features/admin is lazy-loaded)
 ```
@@ -303,10 +335,11 @@ The browser flows (multi-assignee creation, notes and a note conflict, ANY compl
 - **Not tested against real Neon or Vercel by the author of this change.** The sandbox it was built in could not reach either service. Everything was verified against real Postgres (PGlite), a real browser, and Vite's dev server, but the migration commands, the Neon WebSocket driver in the operator scripts, and Vercel's runtime have not been exercised here. Rehearse the upgrade on a Neon branch first.
 - Tasks that were unassigned in V1 stay unassigned; nobody can progress them until someone assigns people (the verify script lists the count).
 - Failed admin sign-ins are rate-limited but not individually audit-logged; sign-ins that succeed are.
+- The "Your Collabos" list belongs to a browser, not a person (there are no accounts). A new device or cleared cookies means entering each code once again.
 - The authenticator and backup-code flow relies on the library's TOTP; there is no SMS/email fallback by design (no email provider is configured).
 - Notifications, WhatsApp and phone numbers are intentionally absent (see above).
 - Project-wide "plan" and "billing status" columns exist and are shown to administrators, but nothing enforces or bills against them.
 
 ## What is intentionally not here
 
-Public sign-up, passwords for team members, OAuth, email, realtime sync or polling, comments, attachments, subtasks, recurring tasks, notifications, labels, per-project roles, custom statuses or priorities, integrations, analytics. Collabo is a task list; everything else supports the task list.
+Public sign-up, passwords for team members, OAuth, email, realtime sync or polling, offline editing, push notifications, comments, attachments, subtasks, recurring tasks, notifications, labels, per-project roles, custom statuses or priorities, integrations, analytics. Collabo is a task list; everything else supports the task list.

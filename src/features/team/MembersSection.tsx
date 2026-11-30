@@ -154,7 +154,7 @@ export function MembersSection() {
         onRemoved={(member) => {
           if (member.id === me?.id) {
             // You just removed yourself: the app needs to know who is acting again.
-            forgetMember()
+            forgetMember(scope.projectId)
             void navigate('/who', { replace: true })
           }
         }}

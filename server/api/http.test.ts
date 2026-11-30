@@ -192,6 +192,13 @@ describe('how Vercel delivers requests to the single function', () => {
     expect(page.status).toBe(401)
     const removed = await client.delete(rewritten('/api/members/not-a-uuid'))
     expect(removed.status).toBe(400)
+
+    // The Collabo switcher's routes arrive the same way.
+    const own = (await client.get<{ project: { id: string } }>('/api/project')).body.project.id
+    const switched = await client.post<{ project: { id: string } }>(rewritten('/api/session/switch'), { body: { projectId: own } })
+    expect(switched.status).toBe(200)
+    expect((await client.get<{ collabos: unknown[] }>(rewritten('/api/session'))).body.collabos).toHaveLength(1)
+    expect((await client.delete(rewritten(`/api/session/${own}`))).status).toBe(204)
   })
 
   it('still answers unknown routes and wrong methods in the standard way', async () => {

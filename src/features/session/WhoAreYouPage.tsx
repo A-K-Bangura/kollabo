@@ -28,7 +28,7 @@ const SEARCH_FROM = 8
 export function WhoAreYouPage() {
   const project = useCurrentProject()
   const members = useMembersQuery()
-  const { selection, selectMember } = useSessionState()
+  const { memberFor, selectMember } = useSessionState()
   const navigate = useNavigate()
   const add = useAddMember()
   const leave = useLeaveCollabo()
@@ -41,7 +41,7 @@ export function WhoAreYouPage() {
   const needle = query.trim().toLowerCase()
   const matching = needle ? active.filter((member) => member.name.toLowerCase().includes(needle)) : active
   const visible = matching.slice(0, limit)
-  const remembered = selection?.projectId === project.id ? selection.memberId : null
+  const remembered = memberFor(project.id)
   const chosen = picked ?? (active.some((member) => member.id === remembered) ? remembered : null)
 
   const form = useForm<z.infer<typeof nameSchema>>({
@@ -174,7 +174,7 @@ export function WhoAreYouPage() {
         Wrong Collabo?{' '}
         <button
           type="button"
-          onClick={() => leave.mutate()}
+          onClick={() => leave.mutate(project.id)}
           disabled={leave.isPending}
           className="font-medium text-accent underline-offset-2 hover:underline"
         >

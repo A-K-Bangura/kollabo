@@ -6,7 +6,15 @@ import type { Actor } from './actors.js'
 import { members, projects } from './db/schema.js'
 import { ApiError } from './errors.js'
 import type { Handler, RequestContext } from './http.js'
-import { readSessionCookie, verifySessionToken } from './security/session.js'
+import {
+  buildClearedSessionCookie,
+  buildSessionCookie,
+  readSessionCookie,
+  verifyWallet,
+  withoutCollabo,
+  type Wallet,
+  type WalletEntry,
+} from './security/session.js'
 
 export interface ProjectSession {
   /** Always derived from the verified session, never from client input. */
@@ -16,28 +24,56 @@ export interface ProjectSession {
   sessionVersion: number
 }
 
+/** What a project's current state means for a wallet entry that was issued earlier. */
+export type EntryState = 'ok' | 'suspended' | 'ended'
+
 /**
- * Resolves the project this request is allowed to touch. The signed cookie names
- * one project and a session version; if the project's version has moved on
- * (code regenerated) the cookie is dead. A suspended project refuses everything
- * (423) until an administrator reactivates it, and a deleted one no longer exists
- * as far as project sessions are concerned.
+ * `ended`: the code was regenerated or rotated since this entry was issued, the Collabo was
+ * deleted, no longer exists, or the entry has expired. Only a new code revives it.
+ * `suspended`: an administrator has paused it; it comes back by itself.
+ */
+export function entryState(
+  entry: WalletEntry,
+  project: { sessionVersion: number; status: 'active' | 'suspended' | 'deleted' } | undefined,
+  nowMs = Date.now(),
+): EntryState {
+  if (!project || project.status === 'deleted') return 'ended'
+  if (project.sessionVersion !== entry.version || entry.expiresAt <= nowMs) return 'ended'
+  return project.status === 'suspended' ? 'suspended' : 'ok'
+}
+
+/** A 401 that also tells the browser what to forget: only the Collabo whose access ended, never its others. */
+export function sessionEnded(request: Request, wallet: Wallet | null, projectId?: string): ApiError {
+  const remaining = wallet && projectId ? withoutCollabo(wallet, projectId) : null
+  const set = remaining ? buildSessionCookie(remaining, request) : buildClearedSessionCookie(request)
+  return new ApiError('SESSION_INVALID', { headers: { 'set-cookie': set } })
+}
+
+/**
+ * Resolves the project this request is allowed to touch. The signed cookie lists the
+ * Collabos this browser has entered and names the one in use; that one must still be valid:
+ * if its code was regenerated (its session version moved on) the entry is dead, and it alone
+ * is forgotten. A suspended project refuses everything (423) until an administrator
+ * reactivates it, and a deleted one no longer exists as far as project sessions are
+ * concerned. Which project the request is about is only ever taken from this verified
+ * cookie, never from anything the client sends.
  */
 export async function requireProject(ctx: RequestContext): Promise<ProjectSession> {
   const token = readSessionCookie(ctx.request)
   if (!token) throw new ApiError('UNAUTHENTICATED')
 
-  const claims = verifySessionToken(token)
-  if (!claims) throw new ApiError('SESSION_INVALID')
+  const wallet = verifyWallet(token)
+  if (!wallet) throw sessionEnded(ctx.request, null)
+  const entry = wallet.entries.find((candidate) => candidate.projectId === wallet.active)
+  if (!entry) throw new ApiError('UNAUTHENTICATED')
 
   const project = await ctx.db.query.projects.findFirst({
-    where: eq(projects.id, claims.projectId),
+    where: eq(projects.id, entry.projectId),
     columns: { id: true, name: true, createdAt: true, sessionVersion: true, status: true },
   })
-  if (!project || project.sessionVersion !== claims.version || project.status === 'deleted') {
-    throw new ApiError('SESSION_INVALID')
-  }
-  if (project.status === 'suspended') throw new ApiError('PROJECT_SUSPENDED')
+  const state = entryState(entry, project)
+  if (state === 'ended' || !project) throw sessionEnded(ctx.request, wallet, entry.projectId)
+  if (state === 'suspended') throw new ApiError('PROJECT_SUSPENDED')
 
   return {
     projectId: project.id,

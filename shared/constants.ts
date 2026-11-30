@@ -33,6 +33,8 @@ export const LIMITS = {
    */
   membersPerRequest: 200,
   pageSize: 50,
+  /** How many Collabos one browser can stay signed in to at once (the oldest is forgotten beyond this). */
+  collabosPerBrowser: 20,
 } as const
 
 /**

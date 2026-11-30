@@ -1,8 +1,11 @@
 import { PauseCircle } from 'lucide-react'
 import { useState } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/Button'
+import { buttonStyles } from '@/components/ui/buttonStyles'
+import { CollaboList } from '@/features/collabos/CollaboList'
+import { useCollabosQuery, useSwitchCollabo } from '@/features/collabos/hooks'
 import { useLeaveCollabo, useProjectQuery } from '@/features/session/hooks'
 import { isSuspendedError } from '@/lib/api'
 
@@ -14,8 +17,15 @@ import { isSuspendedError } from '@/lib/api'
 export function SuspendedPage() {
   const project = useProjectQuery()
   const leave = useLeaveCollabo()
+  const collabos = useCollabosQuery()
+  const switchTo = useSwitchCollabo()
   const navigate = useNavigate()
   const [checking, setChecking] = useState(false)
+
+  // Other Collabos this browser can open right now (a paused one is no help).
+  const openable = (collabos.data?.collabos ?? []).filter(
+    (collabo) => collabo.id !== collabos.data?.activeProjectId && collabo.status === 'active',
+  )
 
   const checkAgain = async () => {
     setChecking(true)
@@ -53,8 +63,29 @@ export function SuspendedPage() {
           <Button size="lg" onClick={() => void checkAgain()} loading={checking}>
             Check again
           </Button>
-          <Button variant="ghost" onClick={() => leave.mutate()} loading={leave.isPending}>
-            Use a different Collabo
+        </div>
+
+        {openable.length > 0 && (
+          <section aria-labelledby="others-heading" className="mt-8 text-left">
+            <h2 id="others-heading" className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted">
+              Open another Collabo
+            </h2>
+            <CollaboList
+              label="Other Collabos"
+              collabos={openable}
+              activeId={null}
+              pendingId={switchTo.isPending ? (switchTo.variables ?? null) : null}
+              onSelect={(id) => switchTo.mutate(id)}
+            />
+          </section>
+        )}
+
+        <div className="mt-6 flex flex-col gap-1">
+          <Link to="/collabos" className={buttonStyles('ghost')}>
+            Join another Collabo
+          </Link>
+          <Button variant="ghost" onClick={() => leave.mutate(undefined)} loading={leave.isPending}>
+            Remove this Collabo from this device
           </Button>
         </div>
       </div>

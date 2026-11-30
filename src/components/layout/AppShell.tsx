@@ -1,8 +1,10 @@
-import { CalendarDays, ListChecks, Plus, Sun, Users, type LucideIcon } from 'lucide-react'
+import { CalendarDays, ChevronsUpDown, ListChecks, Plus, Sun, Users, type LucideIcon } from 'lucide-react'
+import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { Avatar } from '@/components/ui/Avatar'
 import { Button } from '@/components/ui/Button'
 import { LogoMark, Wordmark } from '@/components/ui/Logo'
+import { CollaboSwitcher } from '@/features/collabos/CollaboSwitcher'
 import { useCurrentMember, useCurrentProject } from '@/features/session/context'
 import { TaskSheet } from '@/features/tasks/TaskSheet'
 import { useTaskSheet } from '@/features/tasks/useTaskSheet'
@@ -24,6 +26,7 @@ export function AppShell() {
   // "Add task", and Team has no tasks to add to.
   const { pathname } = useLocation()
   const showNewTaskButton = pathname === '/today' || pathname === '/tasks'
+  const [switching, setSwitching] = useState(false)
 
   return (
     <div className="min-h-dvh md:flex">
@@ -37,9 +40,16 @@ export function AppShell() {
       <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col gap-6 border-r border-line bg-surface px-4 py-6 md:flex">
         <div className="px-2">
           <Wordmark />
-          <p className="mt-3 truncate text-sm text-muted" title={project.name}>
-            {project.name}
-          </p>
+          <button
+            type="button"
+            onClick={() => setSwitching(true)}
+            aria-haspopup="dialog"
+            aria-label={`${project.name}. Switch Collabo`}
+            className="-mx-2 mt-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-muted transition hover:bg-raised hover:text-ink"
+          >
+            <span className="min-w-0 flex-1 truncate">{project.name}</span>
+            <ChevronsUpDown className="size-4 shrink-0" aria-hidden />
+          </button>
         </div>
 
         <Button onClick={() => openNew()} className="w-full">
@@ -82,10 +92,17 @@ export function AppShell() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-line bg-canvas/90 px-4 backdrop-blur md:hidden">
-          <span className="flex min-w-0 items-center gap-2">
-            <LogoMark className="size-6" />
+          <button
+            type="button"
+            onClick={() => setSwitching(true)}
+            aria-haspopup="dialog"
+            aria-label={`${project.name}. Switch Collabo`}
+            className="-ml-2 flex min-h-10 min-w-0 items-center gap-2 rounded-lg px-2 transition active:bg-raised"
+          >
+            <LogoMark className="size-6 shrink-0" />
             <span className="truncate text-[15px] font-semibold">{project.name}</span>
-          </span>
+            <ChevronsUpDown className="size-4 shrink-0 text-muted" aria-hidden />
+          </button>
           <Link to="/team" aria-label={`You are ${member.name}. Open Team`}>
             <Avatar name={member.name} className="size-8" />
           </Link>
@@ -132,6 +149,7 @@ export function AppShell() {
       </nav>
 
       <TaskSheet />
+      <CollaboSwitcher open={switching} onClose={() => setSwitching(false)} />
     </div>
   )
 }

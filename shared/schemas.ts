@@ -97,6 +97,9 @@ export const createProjectSchema = z.object({
 
 export const createSessionSchema = z.object({ code: accessCodeSchema })
 
+/** Switch to another Collabo this browser has already joined. */
+export const switchCollaboSchema = z.object({ projectId: uuidSchema })
+
 /** Add one person (`name`) or several at once (`names`, e.g. pasted from a list). */
 export const createMemberSchema = z
   .object({

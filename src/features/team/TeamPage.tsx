@@ -27,9 +27,9 @@ export function TeamPage() {
 
       <section aria-label="Leave this Collabo" className="border-t border-line pt-6">
         <p className="mb-3 text-sm text-muted">
-          Leaving signs this browser out. Use the code to come back, or enter a different Collabo.
+          Leaving removes this Collabo from this device. Your other Collabos stay available, and the code gets you back in.
         </p>
-        <Button variant="secondary" onClick={() => leave.mutate()} loading={leave.isPending}>
+        <Button variant="secondary" onClick={() => leave.mutate(project.id)} loading={leave.isPending}>
           <LogOut className="size-4" aria-hidden />
           Leave this Collabo
         </Button>

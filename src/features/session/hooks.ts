@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
-import { MEMBER_PREFIX, projectKeysFor } from '@/features/scope/useScope'
+import { memberPrefix, projectKeysFor, useOptionalProjectScope } from '@/features/scope/useScope'
 import { api, ApiClientError, isSessionError } from '@/lib/api'
 import { queryKeys } from '@/lib/queryKeys'
 import { useSessionState } from './sessionState'
@@ -19,20 +19,21 @@ export function useProjectQuery() {
 /** Turns any failure into feedback. Lost sessions are handled globally, not here. */
 export function useReportError() {
   const { forgetMember } = useSessionState()
+  const projectId = useOptionalProjectScope()?.projectId
   const navigate = useNavigate()
 
   return useCallback(
     (error: unknown) => {
       if (isSessionError(error)) return
       if (error instanceof ApiClientError && error.code === 'MEMBER_REQUIRED') {
-        forgetMember()
+        if (projectId) forgetMember(projectId)
         toast.error(error.message)
         void navigate('/who', { replace: true })
         return
       }
       toast.error(error instanceof Error ? error.message : 'Something went wrong. Please try again.')
     },
-    [forgetMember, navigate],
+    [forgetMember, navigate, projectId],
   )
 }
 
@@ -49,17 +50,22 @@ export function useEnterCode() {
   })
 }
 
+/**
+ * Leave the Collabo this browser is in: it is removed from this device and the person
+ * returns to the front door, where any other Collabos they have joined are one tap away.
+ * Pass the Collabo's id (when known) so the name remembered for it is forgotten too.
+ */
 export function useLeaveCollabo() {
   const queryClient = useQueryClient()
-  const { reset } = useSessionState()
+  const { forget } = useSessionState()
   const navigate = useNavigate()
   const report = useReportError()
 
   return useMutation({
-    mutationFn: api.leaveCollabo,
-    onSuccess: () => {
+    mutationFn: (_projectId?: string) => api.leaveCollabo(),
+    onSuccess: (_result, projectId) => {
       queryClient.clear()
-      reset()
+      if (projectId) forget(projectId)
       void navigate('/', { replace: true })
     },
     onError: report,
@@ -69,17 +75,17 @@ export function useLeaveCollabo() {
 /** Create a Collabo. The creator is signed in and is the acting member straight away. */
 export function useCreateProject() {
   const queryClient = useQueryClient()
-  const { selectMember, setRevealedCode } = useSessionState()
+  const { selectMember, revealCode } = useSessionState()
 
   return useMutation({
     mutationFn: api.createProject,
     onSuccess: ({ project, members, creatorMemberId, accessCode }) => {
       queryClient.clear()
       queryClient.setQueryData(queryKeys.project, project)
-      queryClient.setQueryData(projectKeysFor(MEMBER_PREFIX).members, members)
+      queryClient.setQueryData(projectKeysFor(memberPrefix(project.id)).members, members)
       selectMember(project.id, creatorMemberId)
-      // The one moment the plain code exists. It is held in memory only.
-      setRevealedCode(accessCode)
+      // The one moment the plain code exists. It is held in memory only, for this Collabo only.
+      revealCode(project.id, accessCode)
     },
   })
 }

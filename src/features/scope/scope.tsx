@@ -1,7 +1,7 @@
 import type { MemberDto } from '@shared/types'
 import { useMemo, type ReactNode } from 'react'
 import { createProjectApi } from '@/lib/api'
-import { MEMBER_PREFIX, ScopeContext, type ProjectScope } from './useScope'
+import { memberPrefix, ScopeContext, type ProjectScope } from './useScope'
 
 interface ProviderProps {
   projectId: string
@@ -21,7 +21,7 @@ export function MemberScopeProvider({
       api: createProjectApi('/api', me?.id),
       me,
       base: '',
-      keyPrefix: MEMBER_PREFIX,
+      keyPrefix: memberPrefix(projectId),
     }),
     [projectId, me],
   )

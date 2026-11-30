@@ -5,4 +5,6 @@
  */
 export const queryKeys = {
   project: ['project'] as const,
+  /** The Collabos this browser has joined. */
+  collabos: ['collabos'] as const,
 }
