@@ -2,11 +2,12 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import path from 'node:path'
 import { defineConfig } from 'vitest/config'
+import { serviceWorkerPlugin } from './pwa/build-sw.ts'
 import { apiDevServer } from './server/dev/api-dev-server.ts'
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss(), apiDevServer()],
+  plugins: [react(), tailwindcss(), apiDevServer(), serviceWorkerPlugin()],
   resolve: {
     alias: {
       '@shared': path.resolve(import.meta.dirname, 'shared'),
@@ -19,7 +20,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['{api,server,shared,src}/**/*.test.ts'],
+    include: ['{api,server,shared,src,pwa}/**/*.test.ts'],
     setupFiles: ['./server/test/setup-env.ts'],
   },
 })

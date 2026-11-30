@@ -197,6 +197,20 @@ V2 deliberately has **no** WhatsApp/Ziph integration, no credentials, no sends, 
 - Note edits are activity rows too, but nothing is meant to notify on every revision.
 - Contact details and consent are **not** collected: no phone fields exist. A future send needs its own phase: phone collection and verification, consent and opt-out, delivery and error handling.
 
+## Install as an app (PWA)
+
+Collabo can be installed like an app: **Chrome/Edge** (address-bar install icon or menu → *Install Collabo*), **Android** (menu → *Install app*), **iPhone/iPad** (Share → *Add to Home Screen*). It then opens in its own window with no browser bars and has a home-screen icon, with shortcuts to Today and Tasks.
+
+What the offline support does, and deliberately doesn't do:
+
+- **The app opens without a network.** The page shell and the built scripts and styles are saved, so launching with no signal shows Collabo (and says "Can't reach Collabo…" when you try to do something) instead of the browser's dinosaur page.
+- **No task data is ever saved on the device by the service worker.** Nothing from `/api` is cached, ever. Tasks, notes, names and codes can be private to a team and may sit on a shared phone, and Collabo's rule is that what you see is what you last refreshed, never a silent stale copy. This is checked by a test and a browser run: after using the app, no cache contains an API response, and a signed-in person who goes offline sees an error, not their tasks.
+- **No offline editing or queued changes, and no push notifications.** Those would need sync and conflict handling (and consent for notifications) designed as their own phase.
+- **Updates are offered, not forced.** When a new version is deployed the installed app (or any open tab) shows *"A new version of Collabo is ready"* with a **Reload** button. It never reloads by itself, so nobody loses a half-written note. New versions are looked for whenever the app comes back to the foreground.
+- **iPhone/iPad caveat:** an app added to the Home Screen keeps its own storage, separate from Safari, so you enter the project code again the first time you open it there. The cookie is still per-device and per-Collabo.
+
+How it's built: [`public/manifest.webmanifest`](public/manifest.webmanifest) and the icons in `public/icons/` (the logo mark, plus a padded maskable version for Android), a hand-written worker in [`pwa/sw.js`](pwa/sw.js) (no Workbox dependency; about 100 lines), and a small build step ([`pwa/build-sw.ts`](pwa/build-sw.ts)) that writes `dist/sw.js` with the exact list of built files and a version that changes with any of them. The worker only runs in production builds (never under `npm run dev`). `vercel.json` serves `/sw.js` with `Cache-Control: no-cache` so a deploy is noticed promptly. The admin area is not part of the install download (it is online-only), but is kept for next time once opened.
+
 ## Security model
 
 Collabo uses a shared secret instead of accounts for teams, so that secret is handled carefully, and the admin side is kept entirely separate.
@@ -267,6 +281,7 @@ server/            everything it uses
   db/                schema, client, migrations, post-migration verify
   security/          access codes, sessions, rate limiting
 shared/            Zod schemas, DTOs, error codes, and the pure task-progress rules
+pwa/               the service worker and the build step that generates it
 scripts/           operator commands (admin:create, db:v2:verify)
 src/               the React app (features/admin is lazy-loaded)
 ```
@@ -309,4 +324,4 @@ The browser flows (multi-assignee creation, notes and a note conflict, ANY compl
 
 ## What is intentionally not here
 
-Public sign-up, passwords for team members, OAuth, email, realtime sync or polling, comments, attachments, subtasks, recurring tasks, notifications, labels, per-project roles, custom statuses or priorities, integrations, analytics. Collabo is a task list; everything else supports the task list.
+Public sign-up, passwords for team members, OAuth, email, realtime sync or polling, offline editing, push notifications, comments, attachments, subtasks, recurring tasks, notifications, labels, per-project roles, custom statuses or priorities, integrations, analytics. Collabo is a task list; everything else supports the task list.
