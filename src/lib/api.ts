@@ -10,6 +10,7 @@ import type {
 } from '@shared/schemas'
 import type {
   ActivityDto,
+  CollabosResponse,
   CreateProjectResponse,
   MemberDto,
   NoteRevisionDto,
@@ -232,7 +233,20 @@ export const api = {
       (result) => result.project,
     ),
 
+  /** Leave the Collabo this browser is in. Others it has joined stay available. */
   leaveCollabo: () => request<void>('DELETE', '/api/session'),
+
+  /** Every Collabo this browser has joined (names only; never a code). */
+  listCollabos: () => request<CollabosResponse>('GET', '/api/session'),
+
+  /** Open another Collabo this browser has already joined, without its code. */
+  switchCollabo: (projectId: string) =>
+    request<{ project: ProjectDto }>('POST', '/api/session/switch', { body: { projectId } }).then(
+      (result) => result.project,
+    ),
+
+  /** Forget one Collabo on this browser (its code still works to rejoin). */
+  forgetCollabo: (projectId: string) => request<void>('DELETE', `/api/session/${projectId}`),
 
   getProject: () => request<{ project: ProjectDto }>('GET', '/api/project').then((r) => r.project),
 

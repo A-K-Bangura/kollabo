@@ -25,13 +25,26 @@ export interface ProjectScope {
 
 export const ScopeContext = createContext<ProjectScope | null>(null)
 
-/** A project member's cache namespace (there is only ever one Collabo open per browser). */
-export const MEMBER_PREFIX = ['member-scope'] as const
+/**
+ * A project member's cache namespace, one per Collabo. A browser can hold several Collabos
+ * and switch between them, so the project id is part of every key: one Collabo's tasks can
+ * never be shown while looking at another, even for a moment.
+ */
+export const MEMBER_SCOPE_ROOT = ['member-scope'] as const
+
+export function memberPrefix(projectId: string): readonly string[] {
+  return [...MEMBER_SCOPE_ROOT, projectId]
+}
 
 export function useProjectScope(): ProjectScope {
   const scope = useContext(ScopeContext)
   if (!scope) throw new Error('useProjectScope must be used inside a project scope')
   return scope
+}
+
+/** The current scope, or null outside one (for code that runs on screens like the front door). */
+export function useOptionalProjectScope(): ProjectScope | null {
+  return useContext(ScopeContext)
 }
 
 export function useIsAdminViewer(): boolean {

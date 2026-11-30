@@ -132,12 +132,13 @@ export function useReactivateMember() {
  * its own (re-issued) session, and gets to see and copy the new code once.
  */
 export function useRegenerateCode() {
-  const { setRevealedCode } = useSessionState()
+  const { revealCode } = useSessionState()
+  const { projectId } = useProjectScope()
   const report = useReportError()
   return useMutation({
     mutationFn: api.regenerateCode,
     onSuccess: (code) => {
-      setRevealedCode(code)
+      revealCode(projectId, code)
       toast.success('New code generated. The old one no longer works.')
     },
     onError: report,

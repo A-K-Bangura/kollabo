@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/Button'
 import { ConfirmDialog } from '@/components/ui/Dialog'
+import { useCurrentProject } from '@/features/session/context'
 import { useSessionState } from '@/features/session/sessionState'
 import { copyToClipboard } from '@/lib/clipboard'
 import { useRegenerateCode } from './hooks'
@@ -16,7 +17,10 @@ const MASKED_CODE = '••••-••••-••••'
  * is to regenerate, never to weaken storage so it can be redisplayed.
  */
 export function AccessSection() {
-  const { revealedCode, setRevealedCode } = useSessionState()
+  const project = useCurrentProject()
+  const { revealedCodeFor, revealCode } = useSessionState()
+  // Only this Collabo's own code, and only if it was just created or regenerated here.
+  const revealedCode = revealedCodeFor(project.id)
   const regenerate = useRegenerateCode()
   const [confirming, setConfirming] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -83,7 +87,7 @@ export function AccessSection() {
         onConfirm={() =>
           regenerate.mutate(undefined, {
             onSuccess: (code) => {
-              setRevealedCode(code)
+              revealCode(project.id, code)
               setConfirming(false)
             },
           })

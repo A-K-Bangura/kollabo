@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate } from 'react-router'
 import { AppShell } from '@/components/layout/AppShell'
 import { CalendarPage } from '@/features/calendar/CalendarPage'
+import { CollabosPage } from '@/features/collabos/CollabosPage'
 import { LandingPage } from '@/features/landing/LandingPage'
 import { CreateCollaboPage } from '@/features/projects/CreateCollaboPage'
 import { MemberGate, ProjectGate } from '@/features/session/gates'
@@ -14,6 +15,7 @@ export const router = createBrowserRouter([
   { path: '/', element: <LandingPage /> },
   { path: '/new', element: <CreateCollaboPage /> },
   { path: '/suspended', element: <SuspendedPage /> },
+  { path: '/collabos', element: <CollabosPage /> },
   {
     // The admin area is its own chunk, fetched only when someone goes to /admin.
     path: '/admin/*',

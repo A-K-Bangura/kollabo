@@ -17,11 +17,12 @@ export const MemberContext = createContext<MemberDto | null>(null)
 /** The acting member, if one is chosen for the current Collabo and still active. */
 export function useActingMember(): MemberDto | null {
   const project = useCurrentProject()
-  const { selection } = useSessionState()
+  const { memberFor } = useSessionState()
   const members = useMembersQuery()
 
-  if (selection?.projectId !== project.id) return null
-  return members.data?.find((member) => member.id === selection.memberId && member.isActive) ?? null
+  const chosen = memberFor(project.id)
+  if (!chosen) return null
+  return members.data?.find((member) => member.id === chosen && member.isActive) ?? null
 }
 
 /**
