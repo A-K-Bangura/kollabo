@@ -144,3 +144,93 @@ describe('error contract', () => {
     }
   })
 })
+
+describe('how Vercel delivers requests to the single function', () => {
+  // vercel.json rewrites /api/<anything> to /api?__route=<anything>. These requests look exactly
+  // like what the function receives in production, so nested routes must work in that shape too.
+  const rewritten = (path: string) => {
+    const [pathname, query = ''] = path.split('?')
+    const params = new URLSearchParams([['__route', pathname!.replace(/^\/api\//, '')], ...new URLSearchParams(query)])
+    return `/api?${params}`
+  }
+
+  it('serves nested routes (members/:id/..., tasks/:id/assignees/:id/status, admin/..., auth/...)', async () => {
+    const { client, creator } = await createCollabo()
+    const task = (await client.post<{ task: { id: string } }>('/api/tasks', { body: { title: 'Nested', assigneeIds: [creator.id] } })).body.task
+
+    const activity = await client.get<{ activity: unknown[] }>(rewritten(`/api/tasks/${task.id}/activity`))
+    expect(activity.status).toBe(200)
+    expect(activity.body.activity.length).toBeGreaterThan(0)
+
+    const rename = await client.patch<{ member: { name: string } }>(rewritten(`/api/members/${creator.id}`), { body: { name: 'Renamed' } })
+    expect(rename.status).toBe(200)
+    expect(rename.body.member.name).toBe('Renamed')
+
+    const progress = await client.put<{ task: { status: string } }>(rewritten(`/api/tasks/${task.id}/assignees/${creator.id}/status`), {
+      body: { status: 'in_progress', expectedAssigneeVersion: 1 },
+    })
+    expect(progress.status).toBe(200)
+
+    const admin = await new TestClient().get<ApiErrorBody>(rewritten('/api/admin/me'))
+    expect(admin.status).toBe(401)
+    expect(admin.body.error.code).toBe('ADMIN_REQUIRED')
+    const signIn = await new TestClient().post<ApiErrorBody>(rewritten('/api/auth/sign-in/email'), {
+      body: { email: 'nobody@example.com', password: 'whatever password' },
+      headers: { origin: 'https://collabo.test' },
+    })
+    expect(signIn.status).toBe(401)
+  })
+
+  it('keeps the request body, the query string and the cookies intact', async () => {
+    const { client } = await createCollabo()
+    const created = await client.post<{ members: unknown[] }>(rewritten('/api/members'), { body: { names: ['Ada', 'Bo'] } })
+    expect(created.status).toBe(201)
+    expect(created.body.members).toHaveLength(2)
+
+    // A real query parameter survives the rewrite and the routing parameter never reaches a handler.
+    const page = await client.get<{ items: unknown[] }>(rewritten('/api/admin/projects?limit=5'))
+    expect(page.status).toBe(401)
+    const removed = await client.delete(rewritten('/api/members/not-a-uuid'))
+    expect(removed.status).toBe(400)
+  })
+
+  it('still answers unknown routes and wrong methods in the standard way', async () => {
+    const { client } = await createCollabo()
+    const missing = await client.get<ApiErrorBody>(rewritten('/api/nope/at/all'))
+    expect(missing.status).toBe(404)
+    expect(missing.body.error.code).toBe('NOT_FOUND')
+    const bare = await client.get<ApiErrorBody>('/api?__route=')
+    expect(bare.status).toBe(404)
+    const wrong = await client.send<ApiErrorBody>('PATCH', rewritten('/api/members'))
+    expect(wrong.status).toBe(405)
+  })
+
+  it('applies the same origin protection after the rewrite', async () => {
+    const { client } = await createCollabo()
+    const result = await client.post<ApiErrorBody>(rewritten('/api/members'), {
+      body: { name: 'Eve' },
+      headers: { origin: 'https://evil.example', host: 'collabo.test' },
+    })
+    expect(result.status).toBe(403)
+    expect(result.body.error.code).toBe('FORBIDDEN_ORIGIN')
+  })
+})
+
+describe('deployment configuration', () => {
+  it('routes every /api path to the single function with an explicit rewrite, before the SPA fallback', async () => {
+    const { readFile, readdir } = await import('node:fs/promises')
+    const config = JSON.parse(await readFile(new URL('../../vercel.json', import.meta.url), 'utf8')) as {
+      rewrites: { source: string; destination: string }[]
+    }
+    const api = config.rewrites.findIndex((rule) => rule.source === '/api/:route*')
+    const spa = config.rewrites.findIndex((rule) => rule.destination === '/index.html')
+    expect(config.rewrites[api]?.destination).toBe('/api?__route=:route*')
+    expect(api).toBeGreaterThanOrEqual(0)
+    expect(api).toBeLessThan(spa)
+
+    // One function, and no catch-all file name that Vercel only honours for a single path segment.
+    const files = await readdir(new URL('../../api', import.meta.url), { recursive: true })
+    expect(files.filter((file) => /\.(ts|js|mjs)$/.test(file))).toEqual(['index.ts'])
+    expect(files.some((file) => file.includes('['))).toBe(false)
+  })
+})

@@ -49,12 +49,37 @@ function findRoute(routes: readonly Route[], method: string, pathname: string): 
 }
 
 /**
+ * vercel.json rewrites every /api/... URL to the single function as `/api?__route=<path>`.
+ * This puts the real path back, so the rest of the code (route matching, cookies, origin
+ * checks) always sees the URL the browser asked for. A request that still carries its
+ * original path (local development tools, tests) is left exactly as it is.
+ */
+export const ROUTE_PARAM = '__route'
+
+export async function restoreOriginalPath(request: Request): Promise<Request> {
+  const url = new URL(request.url)
+  const routed = url.searchParams.get(ROUTE_PARAM)
+  if (routed === null) return request
+
+  url.searchParams.delete(ROUTE_PARAM)
+  url.pathname = `/api/${routed.replace(/^\/+/, '')}`
+  const hasBody = request.method !== 'GET' && request.method !== 'HEAD'
+  return new Request(url, {
+    method: request.method,
+    headers: request.headers,
+    ...(hasBody ? { body: await request.arrayBuffer() } : {}),
+  })
+}
+
+/**
  * The one Vercel Function behind every /api route. It matches the path, opens a
  * per-request database connection, closes it afterwards, and converts every
  * failure into the standard error body.
  */
-export async function handleApi(request: Request): Promise<Response> {
+export async function handleApi(incoming: Request): Promise<Response> {
+  let request = incoming
   try {
+    request = await restoreOriginalPath(incoming)
     assertSameOrigin(request)
     const { pathname } = new URL(request.url)
     const { route, params } = findRoute(await routesFor(pathname), request.method, pathname)
