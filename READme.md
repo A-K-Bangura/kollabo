@@ -1,6 +1,6 @@
 # Collabo
 
-**Simple tasks. Together.**
+**Easy collaboration with men you trust.**
 
 Collabo (short for *Collaboration*) gives a team one shared place to see what needs doing, who is on it, and what is finished. Open it, see the work, update the work, leave.
 

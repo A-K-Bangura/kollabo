@@ -65,6 +65,7 @@ function CreatedView({ created, onEnter }: { created: CreateProjectResponse; onE
         {created.accessCode}
       </p>
       <p className="mt-3 text-[15px]">Anyone with this code can access and modify this Collabo.</p>
+      <p className="mt-1 text-[15px] font-semibold">Only share with men you trust.</p>
       <p className="mt-2 text-sm text-muted">
         Save it now. We keep only a scrambled version, so it can’t be shown again later. If it’s ever
         lost or shared by mistake, generate a new one from Team.
