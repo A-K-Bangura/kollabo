@@ -43,7 +43,7 @@ export function LandingPage() {
         <div className="mb-10 flex flex-col items-center text-center">
           <LogoMark className="mb-4 size-12" />
           <h1 className="text-3xl font-semibold uppercase tracking-[0.28em]">Collabo</h1>
-          <p className="mt-2 text-lg text-muted">Simple tasks. Together.</p>
+          <p className="mt-2 text-lg text-muted">Easy collaboration with men you trust</p>
         </div>
 
         <form onSubmit={submit} noValidate className="flex flex-col gap-3">
