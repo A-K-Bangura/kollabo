@@ -28,13 +28,15 @@ V1 behaviour, URLs and data are preserved. See [Upgrading from V1](#upgrading-an
 Browser (React + Vite + TS + Tailwind v4)
    │  fetch /api/*   (HttpOnly cookies: collabo_session | collabo_admin.*)
    ▼
-ONE Vercel Function  (api/[...path].ts → server/router.ts → handlers)
+ONE Vercel Function  (api/index.ts → server/router.ts → handlers)
    │  Drizzle ORM
    ▼
 Neon serverless Postgres
 ```
 
 One Vercel project serves the static app and the API. **All of `/api` is a single function** with an internal router: Vercel's Hobby plan allows 12 functions and V2 has far more routes than that, and a single function also means fewer cold starts. The admin and sign-in routes are loaded lazily, so ordinary project traffic never loads the authentication library.
+
+`vercel.json` sends every `/api/...` URL to that function with an explicit rewrite (`/api/:route*` → `/api?__route=:route*`), and the router puts the real path back before doing anything else. This is deliberate: a catch-all *file name* (`api/[...path].ts`) is only dependable for a single path segment outside Next.js, which made every nested route 404 in production.
 
 | Concern | Choice |
 | --- | --- |
@@ -256,7 +258,7 @@ All responses are JSON. Errors always look like `{ "error": { "code": "TASK_CONF
 | `npm run db:v2:verify` | Read-only post-migration health report |
 
 ```
-api/[...path].ts   the one Vercel Function (just hands requests to the router)
+api/index.ts       the one Vercel Function (just hands requests to the router)
 server/            everything it uses
   router.ts          route table, per-request database connection, error contract
   project-routes.ts  members + tasks, shared by members and admins
@@ -290,6 +292,7 @@ The browser flows (multi-assignee creation, notes and a note conflict, ANY compl
 ### Troubleshooting
 
 - **`500 SERVER_ERROR` on every API call:** open the function logs. A configuration problem logs `Invalid server environment: …` naming the variables. A database problem logs only the error name and Postgres code.
+- **Every nested API call is a 404 (`/api/admin/me`, member removal, task history) while `/api/tasks` works:** the rewrite in `vercel.json` isn't being applied (or an old deployment is live). After deploying, `curl -i https://<your-site>/api/admin/me` should return JSON (`401 ADMIN_REQUIRED`, or `503` without `ADMIN_AUTH_SECRET`), never an HTML 404.
 - **`/admin` says administration isn't set up:** `ADMIN_AUTH_SECRET` is missing on that deployment.
 - **Can't enter a code that should work:** check you ran `npm run db:migrate` on *that* database and that `ACCESS_CODE_PEPPER` matches the value the project was created with. `423` means an administrator suspended it.
 - **Locked out after typos:** wait for the `Retry-After` period (≤ 15 minutes).

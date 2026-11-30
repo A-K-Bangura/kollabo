@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto'
-import * as entry from '../../api/[...path].js'
+import * as entry from '../../api/index.js'
 import { MEMBER_HEADER } from '../../shared/constants.js'
 import type { CreateProjectResponse, MemberDto, TaskDto } from '../../shared/types.js'
 
