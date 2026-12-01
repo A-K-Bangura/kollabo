@@ -6,6 +6,7 @@ import { useCurrentProject } from '@/features/session/context'
 import { useLeaveCollabo } from '@/features/session/hooks'
 import { AccessSection } from './AccessSection'
 import { useMemberLookup } from './hooks'
+import { InstallSection } from './InstallSection'
 import { MembersSection } from './MembersSection'
 
 export function TeamPage() {
@@ -24,6 +25,7 @@ export function TeamPage() {
 
       <MembersSection />
       <AccessSection />
+      <InstallSection />
 
       <section aria-label="Leave this Collabo" className="border-t border-line pt-6">
         <p className="mb-3 text-sm text-muted">
