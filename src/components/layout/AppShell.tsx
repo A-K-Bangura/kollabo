@@ -4,6 +4,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { Avatar } from '@/components/ui/Avatar'
 import { Button } from '@/components/ui/Button'
 import { LogoMark, Wordmark } from '@/components/ui/Logo'
+import { InstallBanner } from './InstallBanner'
 import { CollaboSwitcher } from '@/features/collabos/CollaboSwitcher'
 import { useCurrentMember, useCurrentProject } from '@/features/session/context'
 import { TaskSheet } from '@/features/tasks/TaskSheet'
@@ -112,6 +113,7 @@ export function AppShell() {
           id="main"
           className="mx-auto w-full max-w-3xl flex-1 px-4 pb-44 pt-5 md:px-8 md:pb-16 md:pt-10"
         >
+          <InstallBanner className="mb-5" />
           <Outlet />
         </main>
       </div>

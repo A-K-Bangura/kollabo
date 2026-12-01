@@ -215,6 +215,8 @@ How it works, and what it deliberately doesn't do:
 
 Collabo can be installed like an app: **Chrome/Edge** (address-bar install icon or menu → *Install Collabo*), **Android** (menu → *Install app*), **iPhone/iPad** (Share → *Add to Home Screen*). It then opens in its own window with no browser bars and has a home-screen icon, with shortcuts to Today and Tasks.
 
+**Collabo offers this itself.** Browsers don't announce installability on their own (Chrome shows only a small icon in the address bar, and Safari on iPhone shows nothing), so the app shows a dismissible **Install Collabo** card on the front door and at the top of the app. On Chrome, Edge and Android its **Install** button opens the browser's own install dialog; on iPhone/iPad, where no such button can exist, it explains *Share → Add to Home Screen*. **Not now** silences it for two weeks, and the Team page keeps a permanent **Install Collabo** button for anyone who dismissed it. Nothing is shown inside the installed app, or in browsers that can't install. If you never see it, your browser doesn't consider the site installable: check DevTools → Application → Manifest for the reason.
+
 What the offline support does, and deliberately doesn't do:
 
 - **The app opens without a network.** The page shell and the built scripts and styles are saved, so launching with no signal shows Collabo (and says "Can't reach Collabo…" when you try to do something) instead of the browser's dinosaur page.

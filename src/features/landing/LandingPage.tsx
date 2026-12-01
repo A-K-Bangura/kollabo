@@ -1,5 +1,6 @@
 import { Plus } from 'lucide-react'
 import { Link, Navigate } from 'react-router'
+import { InstallBanner } from '@/components/layout/InstallBanner'
 import { buttonStyles } from '@/components/ui/buttonStyles'
 import { FullScreenLoading } from '@/components/ui/feedback'
 import { LogoMark } from '@/components/ui/Logo'
@@ -60,6 +61,8 @@ export function LandingPage() {
           <Plus className="size-5" aria-hidden />
           Create a Collabo
         </Link>
+
+        <InstallBanner className="mt-8" />
       </div>
     </main>
   )
