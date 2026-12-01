@@ -1,5 +1,6 @@
 import { relations, sql } from 'drizzle-orm'
 import {
+  type AnyPgColumn,
   boolean,
   check,
   date,
@@ -19,11 +20,22 @@ import {
   ACTIVITY_ACTIONS,
   ACTOR_TYPES,
   ASSIGNMENT_MODES,
+  DEFAULT_TIMEZONE,
+  OWNERSHIP_EVENTS,
+  OWNERSHIP_STATES,
   PROJECT_STATUSES,
+  SETUP_GRANT_PURPOSES,
+  SETUP_GRANT_STATUSES,
   TASK_PRIORITIES,
   TASK_STATUSES,
+  TRANSFER_STATUSES,
 } from '../../shared/constants.js'
 
+export const ownershipStateEnum = pgEnum('ownership_state', OWNERSHIP_STATES)
+export const transferStatusEnum = pgEnum('transfer_status', TRANSFER_STATUSES)
+export const setupGrantPurposeEnum = pgEnum('setup_grant_purpose', SETUP_GRANT_PURPOSES)
+export const setupGrantStatusEnum = pgEnum('setup_grant_status', SETUP_GRANT_STATUSES)
+export const ownershipEventEnum = pgEnum('ownership_event', OWNERSHIP_EVENTS)
 export const taskStatusEnum = pgEnum('task_status', TASK_STATUSES)
 export const taskPriorityEnum = pgEnum('task_priority', TASK_PRIORITIES)
 export const activityActionEnum = pgEnum('activity_action', ACTIVITY_ACTIONS)
@@ -169,8 +181,34 @@ export const projects = pgTable(
     /** Informational only. Nothing in Collabo enforces plans or billing. */
     planKey: text('plan_key').notNull().default('free'),
     billingStatus: text('billing_status'),
+
+    /**
+     * The one current owner (V3): an active member of this very project, enforced by the
+     * composite foreign key below. Null only while `ownership_state` is 'unresolved', which is
+     * the temporary state of a legacy Collabo waiting for an administrator.
+     */
+    ownerMemberId: uuid('owner_member_id'),
+    /** Defaults to 'unresolved' so a Collabo created by older code lands in the admin queue, not in limbo. */
+    ownershipState: ownershipStateEnum('ownership_state').notNull().default('unresolved'),
+    /** Rises whenever owner credentials change hands or are reset, which ends every outstanding owner proof. */
+    ownerCredentialVersion: integer('owner_credential_version').notNull().default(1),
+    /** IANA zone used to decide which calendar day it is for reminders. */
+    timezone: text('timezone').notNull().default(DEFAULT_TIMEZONE),
+    /** When set, nothing is sent for this Collabo (an administrator's pause). */
+    notificationsPausedAt: timestamp('notifications_paused_at', { withTimezone: true }),
   },
-  (table) => [index('projects_status_idx').on(table.status)],
+  (table) => [
+    index('projects_status_idx').on(table.status),
+    foreignKey({
+      name: 'projects_owner_member_fk',
+      columns: [table.ownerMemberId, table.id],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    check(
+      'projects_ownership_consistent',
+      sql`(${table.ownershipState} = 'unresolved') = (${table.ownerMemberId} is null)`,
+    ),
+  ],
 )
 
 /**
@@ -183,7 +221,9 @@ export const members = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     projectId: uuid('project_id')
       .notNull()
-      .references(() => projects.id, { onDelete: 'cascade' }),
+      // Annotated because projects.owner_member_id points back here: without it TypeScript
+      // cannot infer the two tables' types from each other.
+      .references((): AnyPgColumn => projects.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     isActive: boolean('is_active').notNull().default(true),
     createdAt: createdAt(),
@@ -233,6 +273,12 @@ export const tasks = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     /** Increases on every change. Group-level edits must present the version they read. */
     version: integer('version').notNull().default(1),
+    /**
+     * Identifies one "cycle" of a task's deadline. It rises when the due date changes or a completed
+     * task is reopened, so a reminder may be sent again for a genuinely new cycle but never twice for
+     * the same one (it is part of every reminder's idempotency key).
+     */
+    scheduleRevision: integer('schedule_revision').notNull().default(1),
 
     // Completion of the *task* (all assignees, or the group in ANY mode).
     completedByMemberId: uuid('completed_by_member_id'),
@@ -496,6 +542,195 @@ export const rateLimits = pgTable('rate_limits', {
   attempts: integer('attempts').notNull().default(0),
   windowStart: timestamp('window_start', { withTimezone: true }).notNull().defaultNow(),
 })
+
+/* -------------------------------------------------------------------------- */
+/* Ownership (V3)                                                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The current owner's secret (an Argon2id hash; the secret itself is never stored, logged or
+ * recoverable). One row per Collabo, and it always belongs to the current owner: a transfer or an
+ * administrator's reset replaces it. Failed attempts and the progressive lockout live here so they
+ * hold across serverless instances.
+ */
+export const projectOwnerCredentials = pgTable(
+  'project_owner_credentials',
+  {
+    projectId: uuid('project_id')
+      .primaryKey()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    memberId: uuid('member_id').notNull(),
+    credentialHash: text('credential_hash').notNull(),
+    /** The project's `owner_credential_version` when this secret was set. */
+    setAtVersion: integer('set_at_version').notNull(),
+    failedAttempts: integer('failed_attempts').notNull().default(0),
+    /** How many lockouts in a row: each one lasts longer than the last. Reset by a correct secret. */
+    lockLevel: integer('lock_level').notNull().default(0),
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'owner_credentials_member_fk',
+      columns: [table.memberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+  ],
+)
+
+/**
+ * A single-use secret an administrator hands to someone, privately, so they can set (or reset) the
+ * owner secret for a Collabo whose owner has none. Only a keyed hash is stored. Created only by an
+ * authenticated administrator, always with a reason, and always audited.
+ */
+export const ownerSetupGrants = pgTable(
+  'owner_setup_grants',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    memberId: uuid('member_id').notNull(),
+    purpose: setupGrantPurposeEnum('purpose').notNull(),
+    status: setupGrantStatusEnum('status').notNull().default('pending'),
+    secretHash: text('secret_hash').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    issuedByAdminId: text('issued_by_admin_id')
+      .notNull()
+      .references(() => adminUsers.id),
+    reason: text('reason').notNull(),
+    createdAt: createdAt(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      name: 'owner_setup_grants_member_fk',
+      columns: [table.memberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    // Issuing a new grant revokes the previous one, so at most one is ever usable.
+    uniqueIndex('owner_setup_grants_one_pending')
+      .on(table.projectId)
+      .where(sql`${table.status} = 'pending'`),
+    check(
+      'owner_setup_grants_used_consistent',
+      sql`(${table.status} = 'used') = (${table.usedAt} is not null)`,
+    ),
+  ],
+)
+
+/**
+ * A pending, accepted, cancelled or expired hand-over of ownership. The old owner keeps ownership
+ * until acceptance. Names are copied so the record reads correctly after renames.
+ */
+export const ownershipTransfers = pgTable(
+  'ownership_transfers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    initiatorMemberId: uuid('initiator_member_id').notNull(),
+    recipientMemberId: uuid('recipient_member_id').notNull(),
+    initiatorName: text('initiator_name').notNull(),
+    recipientName: text('recipient_name').notNull(),
+    /** Keyed hash of the acceptance secret. The secret is shown once, to the initiating owner. */
+    secretHash: text('secret_hash').notNull(),
+    status: transferStatusEnum('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    /** The project's `owner_credential_version` when it was started: acceptance fails if it moved on. */
+    initiatingOwnerVersion: integer('initiating_owner_version').notNull(),
+    createdAt: createdAt(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    /** Who ended it when it was not accepted: the owner, or an administrator. */
+    resolvedByAdminId: text('resolved_by_admin_id').references(() => adminUsers.id),
+  },
+  (table) => [
+    foreignKey({
+      name: 'ownership_transfers_initiator_fk',
+      columns: [table.initiatorMemberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    foreignKey({
+      name: 'ownership_transfers_recipient_fk',
+      columns: [table.recipientMemberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    // Exactly one pending transfer per Collabo, enforced by the database.
+    uniqueIndex('ownership_transfers_one_pending')
+      .on(table.projectId)
+      .where(sql`${table.status} = 'pending'`),
+    check('ownership_transfers_not_self', sql`${table.initiatorMemberId} <> ${table.recipientMemberId}`),
+    check(
+      'ownership_transfers_resolved_consistent',
+      sql`(${table.status} = 'pending') = (${table.resolvedAt} is null)`,
+    ),
+    index('ownership_transfers_project_idx').on(table.projectId, table.createdAt),
+  ],
+)
+
+/**
+ * Immutable log of everything that happened to a Collabo's ownership (triggers reject UPDATE and
+ * DELETE). Member ids are kept as references and names as snapshots.
+ */
+export const ownershipHistory = pgTable(
+  'ownership_history',
+  {
+    id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    event: ownershipEventEnum('event').notNull(),
+    fromMemberId: uuid('from_member_id'),
+    toMemberId: uuid('to_member_id'),
+    fromName: text('from_name'),
+    toName: text('to_name'),
+    /** 'member' (an owner acting), 'admin', or 'system' (an automatic expiry or migration). */
+    actorType: text('actor_type').notNull(),
+    actorMemberId: uuid('actor_member_id'),
+    actorAdminId: text('actor_admin_id').references(() => adminUsers.id),
+    actorName: text('actor_name'),
+    reason: text('reason'),
+    transferId: uuid('transfer_id').references(() => ownershipTransfers.id),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'ownership_history_from_fk',
+      columns: [table.fromMemberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    foreignKey({
+      name: 'ownership_history_to_fk',
+      columns: [table.toMemberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    check('ownership_history_actor_type', sql`${table.actorType} in ('member', 'admin', 'system')`),
+    index('ownership_history_project_idx').on(table.projectId, table.createdAt),
+  ],
+)
+
+/**
+ * Remembers which owner proofs have been used, so each works exactly once. A row is only needed
+ * until its proof would have expired anyway; old rows are cleaned up as new ones are written.
+ */
+export const ownerProofUses = pgTable(
+  'owner_proof_uses',
+  {
+    nonce: text('nonce').primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('owner_proof_uses_expires_idx').on(table.expiresAt)],
+)
 
 export const projectsRelations = relations(projects, ({ many }) => ({
   members: many(members),

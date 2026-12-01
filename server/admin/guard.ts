@@ -1,5 +1,4 @@
-import { ApiError } from '../errors.js'
-import type { Handler, RequestContext } from '../http.js'
+import { assertStrictOrigin, type Handler, type RequestContext } from '../http.js'
 import { requireAdmin, type AdminSession } from './session.js'
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
@@ -8,36 +7,9 @@ export function isUnsafe(request: Request): boolean {
   return !SAFE_METHODS.has(request.method)
 }
 
-/**
- * CSRF protection for everything administrators can change. Layered on purpose:
- *
- *  1. the sign-in cookie is SameSite=Strict, so browsers do not attach it to
- *     cross-site requests at all;
- *  2. every state-changing request must carry an `Origin` header naming this exact host
- *     (browsers always send one on such requests; unlike the project API, a request
- *     without it is refused rather than assumed to be a non-browser client);
- *  3. when the browser reports `Sec-Fetch-Site`, it must say same-origin;
- *  4. bodies must be JSON, which a plain cross-site HTML form cannot send.
- */
+/** CSRF protection for everything administrators can change: the strict check (see assertStrictOrigin). */
 export function assertAdminRequest(request: Request): void {
-  if (!isUnsafe(request)) return
-
-  const origin = request.headers.get('origin')
-  if (!origin) throw new ApiError('FORBIDDEN_ORIGIN')
-  const host =
-    request.headers.get('x-forwarded-host') ?? request.headers.get('host') ?? new URL(request.url).host
-  let originHost: string
-  try {
-    originHost = new URL(origin).host
-  } catch {
-    throw new ApiError('FORBIDDEN_ORIGIN')
-  }
-  if (originHost !== host) throw new ApiError('FORBIDDEN_ORIGIN')
-
-  const fetchSite = request.headers.get('sec-fetch-site')
-  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
-    throw new ApiError('FORBIDDEN_ORIGIN')
-  }
+  assertStrictOrigin(request)
 }
 
 export type AdminHandler = (ctx: RequestContext, admin: AdminSession) => Promise<Response>

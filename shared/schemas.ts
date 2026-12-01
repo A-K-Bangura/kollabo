@@ -3,10 +3,13 @@ import { normalizeAccessCode } from './access-code.js'
 import {
   ASSIGNMENT_MODES,
   LIMITS,
+  OWNER_ACTIONS,
   PROJECT_STATUSES,
   TASK_PRIORITIES,
   TASK_STATUSES,
 } from './constants.js'
+import { normalizeOneTimeSecret } from './one-time-secret.js'
+import { normalizeOwnerSecret, OWNER_SECRET_MAX, ownerSecretProblem } from './owner-secret.js'
 
 const requiredText = (label: string, max: number) =>
   z
@@ -89,11 +92,68 @@ export const accessCodeSchema = z
     return code
   })
 
+/**
+ * An owner PIN or passphrase (see shared/owner-secret.ts). Hashed on the server and never
+ * returned, logged or recoverable: forgetting it means an administrator resets it.
+ */
+export const ownerSecretSchema = z
+  .string()
+  .max(OWNER_SECRET_MAX + 64, `Use ${OWNER_SECRET_MAX} characters or fewer`)
+  .transform((value, ctx) => {
+    const problem = ownerSecretProblem(value)
+    if (problem) {
+      ctx.issues.push({ code: 'custom', message: problem, input: value })
+      return z.NEVER
+    }
+    return normalizeOwnerSecret(value)
+  })
+
 export const createProjectSchema = z.object({
   name: projectNameSchema,
   creatorName: personNameSchema,
   memberNames: z.array(personNameSchema).max(LIMITS.membersPerRequest).default([]),
+  /** The creator becomes the Collabo's owner and protects owner-only actions with this. */
+  ownerSecret: ownerSecretSchema,
 })
+
+/** What someone typed or pasted as a single-use secret; anything malformed is rejected without saying why. */
+export const oneTimeSecretSchema = z
+  .string()
+  .max(64, 'That code is too long')
+  .transform((value, ctx) => {
+    const secret = normalizeOneTimeSecret(value)
+    if (secret === null) {
+      ctx.issues.push({ code: 'custom', message: 'Enter a code like K7QM2-XPA9W-TH4RJ-8DNCE', input: value })
+      return z.NEVER
+    }
+    return secret
+  })
+
+/** Presenting the owner secret to get a proof for one action. */
+export const ownerVerifySchema = z.object({
+  action: z.enum(OWNER_ACTIONS),
+  /** Not validated against the policy: it is only compared with the stored hash. */
+  secret: z.string().min(1, 'Enter your PIN or passphrase').max(OWNER_SECRET_MAX + 64),
+})
+
+export const startTransferSchema = z.object({ recipientMemberId: uuidSchema })
+
+/** The recipient accepting: the secret they were given, and the owner secret they choose for themselves. */
+export const acceptTransferSchema = z.object({
+  transferSecret: oneTimeSecretSchema,
+  newOwnerSecret: ownerSecretSchema,
+})
+
+/** An owner finishing setup with the single-use secret an administrator gave them. */
+export const completeSetupSchema = z.object({
+  setupSecret: oneTimeSecretSchema,
+  ownerSecret: ownerSecretSchema,
+})
+
+export const changeOwnerSecretSchema = z.object({ newOwnerSecret: ownerSecretSchema })
+
+/** An administrator naming who owns a Collabo (always with a reason, which is audited). */
+export const adminAssignOwnerSchema = z.object({ memberId: uuidSchema, reason: reasonSchema })
 
 export const createSessionSchema = z.object({ code: accessCodeSchema })
 
@@ -240,6 +300,11 @@ export const adminAuditQuerySchema = pageQuerySchema.extend({
   projectId: uuidSchema.optional(),
   adminId: z.string().trim().min(1).max(64).optional(),
   action: z.string().trim().min(1).max(64).optional(),
+})
+
+/** `?state=` for the ownership resolution queue. */
+export const adminOwnershipQueueQuerySchema = pageQuerySchema.extend({
+  state: z.enum(['all', 'unresolved', 'setup_required']).default('all'),
 })
 
 /** Actions that must always be explained. */

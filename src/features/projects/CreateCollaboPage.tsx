@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { LIMITS } from '@shared/constants'
+import { ownerSecretProblem } from '@shared/owner-secret'
 import { personNameSchema, projectNameSchema } from '@shared/schemas'
 import type { CreateProjectResponse } from '@shared/types'
 import { ArrowLeft, Check, Copy } from 'lucide-react'
@@ -14,9 +15,16 @@ import { parseNameList } from '@/features/team/names'
 import { useCreateProject, useReportError } from '@/features/session/hooks'
 import { copyToClipboard } from '@/lib/clipboard'
 
-const formSchema = z.object({
+const formSchema = z
+  .object({
   name: projectNameSchema,
   creatorName: personNameSchema,
+  /** Protects owner-only actions. Typed twice because it can never be shown or recovered. */
+  ownerSecret: z.string().superRefine((value, context) => {
+    const problem = ownerSecretProblem(value)
+    if (problem) context.addIssue({ code: 'custom', message: problem })
+  }),
+  ownerSecretConfirm: z.string(),
   /** Pasted or typed: one name per line, or separated by commas. */
   teammates: z.string().superRefine((text, context) => {
     const { names, tooLong } = parseNameList(text)
@@ -32,7 +40,11 @@ const formSchema = z.object({
       })
     }
   }),
-})
+  })
+  .refine((values) => values.ownerSecret === values.ownerSecretConfirm, {
+    message: 'These two don’t match',
+    path: ['ownerSecretConfirm'],
+  })
 
 type FormValues = z.infer<typeof formSchema>
 
@@ -70,6 +82,10 @@ function CreatedView({ created, onEnter }: { created: CreateProjectResponse; onE
         Save it now. We keep only a scrambled version, so it can’t be shown again later. If it’s ever
         lost or shared by mistake, generate a new one from Team.
       </p>
+      <p className="mt-4 rounded-xl bg-raised px-4 py-3 text-sm text-muted">
+        You’re this Collabo’s owner. The PIN or passphrase you just chose protects handing the Collabo
+        to someone else. We can’t show it again, and only a platform administrator can reset it.
+      </p>
 
       <div className="mt-8 flex w-full flex-col gap-2 sm:flex-row">
         <Button variant="secondary" size="lg" className="flex-1" onClick={() => void copy()}>
@@ -93,7 +109,7 @@ export function CreateCollaboPage() {
 
   const { register, handleSubmit, formState } = useForm<FormValues>({
     resolver: zodResolver(formSchema),
-    defaultValues: { name: '', creatorName: '', teammates: '' },
+    defaultValues: { name: '', creatorName: '', teammates: '', ownerSecret: '', ownerSecretConfirm: '' },
   })
 
   const onSubmit = handleSubmit((values) => {
@@ -102,6 +118,7 @@ export function CreateCollaboPage() {
         name: values.name,
         creatorName: values.creatorName,
         memberNames: parseNameList(values.teammates).names,
+        ownerSecret: values.ownerSecret,
       },
       { onSuccess: setCreated, onError: report },
     )
@@ -141,6 +158,28 @@ export function CreateCollaboPage() {
               error={formState.errors.creatorName?.message}
               {...register('creatorName')}
             />
+
+            <div className="flex flex-col gap-5 rounded-2xl border border-line p-4">
+              <p className="text-sm text-muted">
+                You’ll be the <strong className="font-semibold text-ink">owner</strong>. Choose a PIN
+                (8+ digits) or a passphrase (12+ characters). You’ll need it to hand the Collabo to
+                someone else.
+              </p>
+              <TextField
+                label="Owner PIN or passphrase"
+                type="password"
+                autoComplete="new-password"
+                error={formState.errors.ownerSecret?.message}
+                {...register('ownerSecret')}
+              />
+              <TextField
+                label="Type it again"
+                type="password"
+                autoComplete="new-password"
+                error={formState.errors.ownerSecretConfirm?.message}
+                {...register('ownerSecretConfirm')}
+              />
+            </div>
 
             <TextAreaField
               label="Teammates (optional)"

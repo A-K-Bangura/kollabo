@@ -29,6 +29,27 @@
       "when": 1793633117511,
       "tag": "0003_v2_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796145070255,
+      "tag": "0004_v3_ownership",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796145070907,
+      "tag": "0005_v3_ownership_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796145071634,
+      "tag": "0006_v3_ownership_guards",
+      "breakpoints": true
     }
   ]
 }

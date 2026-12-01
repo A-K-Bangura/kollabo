@@ -3,13 +3,27 @@ import type { z } from 'zod'
 import type { CreateProjectResponse, ProjectDto } from '../../shared/types.js'
 import type { createProjectSchema } from '../../shared/schemas.js'
 import type { Database } from '../db/client.js'
-import { members, projects } from '../db/schema.js'
+import { members, projectOwnerCredentials, projects } from '../db/schema.js'
 import { ApiError, pgErrorCode, UNIQUE_VIOLATION } from '../errors.js'
 import { toMemberDto } from '../members/service.js'
+import { recordOwnership } from '../ownership/history.js'
 import { digestsMatch, generateAccessCode, hashAccessCode } from '../security/codes.js'
+import { hashSecret } from '../security/secret-hash.js'
 
-export function toProjectDto(project: { id: string; name: string; createdAt: Date }): ProjectDto {
-  return { id: project.id, name: project.name, createdAt: project.createdAt.toISOString() }
+export function toProjectDto(project: {
+  id: string
+  name: string
+  createdAt: Date
+  ownerMemberId: string | null
+  ownershipState: ProjectDto['ownershipState']
+}): ProjectDto {
+  return {
+    id: project.id,
+    name: project.name,
+    createdAt: project.createdAt.toISOString(),
+    ownerMemberId: project.ownerMemberId,
+    ownershipState: project.ownershipState,
+  }
 }
 
 /** Names that differ only by case or spacing are the same person. First spelling wins. */
@@ -34,6 +48,8 @@ export async function createProject(
   input: z.output<typeof createProjectSchema>,
 ): Promise<CreatedProject> {
   const names = uniqueNames([input.creatorName, ...input.memberNames])
+  // Hashed before the transaction: it is deliberately slow and must not hold a connection's locks.
+  const credentialHash = await hashSecret(input.ownerSecret)
 
   for (let attempt = 0; attempt < CODE_ATTEMPTS; attempt += 1) {
     const accessCode = generateAccessCode()
@@ -62,9 +78,28 @@ export async function createProject(
         const creator = ordered[0]
         if (!creator) throw new Error('Creator insert returned no row')
 
+        // The creator is the owner, with their secret, in this same transaction: a Collabo
+        // either exists fully initialised or does not exist at all.
+        await tx
+          .update(projects)
+          .set({ ownerMemberId: creator.id, ownershipState: 'established' })
+          .where(eq(projects.id, project.id))
+        await tx.insert(projectOwnerCredentials).values({
+          projectId: project.id,
+          memberId: creator.id,
+          credentialHash,
+          setAtVersion: project.ownerCredentialVersion,
+        })
+        await recordOwnership(tx, {
+          projectId: project.id,
+          event: 'created',
+          to: { memberId: creator.id, name: creator.name },
+          actor: { type: 'member', memberId: creator.id, name: creator.name },
+        })
+
         return {
-          project: toProjectDto(project),
-          members: ordered.map(toMemberDto),
+          project: toProjectDto({ ...project, ownerMemberId: creator.id, ownershipState: 'established' }),
+          members: ordered.map((member) => toMemberDto(member, creator.id)),
           creatorMemberId: creator.id,
           accessCode,
           sessionVersion: project.sessionVersion,

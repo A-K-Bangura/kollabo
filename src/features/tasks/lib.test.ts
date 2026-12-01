@@ -73,7 +73,7 @@ function row(memberId: string, status: AssigneeDto['status'] = 'todo'): Assignee
 const people: Record<string, MemberDto> = Object.fromEntries(
   ['a', 'b', 'c', 'd', 'e'].map((id, index) => [
     id,
-    { id, name: ['Ada', 'Ben', 'Cora', 'Dev', 'Eli'][index]!, isActive: true, createdAt: '' },
+    { id, name: ['Ada', 'Ben', 'Cora', 'Dev', 'Eli'][index]!, isActive: true, isOwner: false, createdAt: '' },
   ]),
 )
 const find = (id: string | null) => (id ? people[id] : undefined)

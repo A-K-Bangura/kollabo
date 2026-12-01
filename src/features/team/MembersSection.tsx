@@ -75,14 +75,22 @@ export function MembersSection() {
                   You
                 </span>
               )}
+              {member.isOwner && (
+                <span
+                  data-testid="owner-badge"
+                  className="ml-2 rounded-full bg-raised px-2 py-0.5 align-middle text-xs font-medium text-ink"
+                >
+                  Owner
+                </span>
+              )}
             </span>
             <IconButton label={`Rename ${member.name}`} onClick={() => setRenaming(member)}>
               <Pencil className="size-5" aria-hidden />
             </IconButton>
             <IconButton
-              label={`Remove ${member.name}`}
+              label={member.isOwner ? `${member.name} is the owner and can’t be removed` : `Remove ${member.name}`}
               onClick={() => setRemoving(member)}
-              disabled={activeMembers.length <= 1}
+              disabled={activeMembers.length <= 1 || member.isOwner}
             >
               <UserMinus className="size-5" aria-hidden />
             </IconButton>

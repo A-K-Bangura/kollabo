@@ -47,6 +47,23 @@ export const ADMIN_MFA_POLICY: RateLimitPolicy = {
 }
 
 /**
+ * Wrong owner secrets, setup secrets or transfer secrets per client. Each Collabo also has its own
+ * lockout (see ownership/credentials.ts); this stops one machine spreading guesses across many.
+ */
+export const OWNER_SECRET_IP_POLICY: RateLimitPolicy = {
+  name: 'owner-secret',
+  maxAttempts: 20,
+  windowSeconds: 15 * 60,
+}
+
+/** Starting ownership transfers, issuing owner proofs: a few a minute is plenty for a person. */
+export const OWNER_ACTION_POLICY: RateLimitPolicy = {
+  name: 'owner-action',
+  maxAttempts: 30,
+  windowSeconds: 10 * 60,
+}
+
+/**
  * Counters live in Postgres because serverless instances share no memory. They are keyed
  * by the client IP, or by a `subject` (such as an email address) when a policy needs to
  * throttle an account rather than a client. Only a keyed hash is ever stored.

@@ -5,7 +5,7 @@ import type { CreateProjectResponse, MemberDto, ProjectDto } from '../../shared/
 import { projects } from '../db/schema.js'
 import { generateAccessCode } from '../security/codes.js'
 import { createTestDatabase, type TestDatabase } from '../test/database.js'
-import { createCollabo, joinWithCode, TestClient } from '../test/client.js'
+import { createCollabo, joinWithCode, TEST_OWNER_SECRET, TestClient } from '../test/client.js'
 
 let database: TestDatabase
 beforeAll(async () => {
@@ -35,7 +35,7 @@ describe('creating a Collabo (scenario A)', () => {
   it('works for a solo creator with no extra members', async () => {
     const client = new TestClient()
     const result = await client.post<CreateProjectResponse>('/api/projects', {
-      body: { name: 'Just me', creatorName: 'Alhaji' },
+      body: { name: 'Just me', creatorName: 'Alhaji', ownerSecret: TEST_OWNER_SECRET },
     })
     expect(result.status).toBe(201)
     expect(result.body.members).toHaveLength(1)
@@ -47,7 +47,7 @@ describe('creating a Collabo (scenario A)', () => {
     expect(JSON.stringify(result.body)).not.toMatch(CODE_PATTERN)
 
     const created = await new TestClient().post('/api/projects', {
-      body: { name: 'Cookie check', creatorName: 'A' },
+      body: { name: 'Cookie check', creatorName: 'A', ownerSecret: TEST_OWNER_SECRET },
     })
     const cookie = created.setCookies[0] ?? ''
     expect(cookie).toContain('HttpOnly')
@@ -71,7 +71,7 @@ describe('creating a Collabo (scenario A)', () => {
     expect(missing.status).toBe(400)
     expect(missing.body.error.code).toBe('VALIDATION_ERROR')
     expect(Object.keys(missing.body.error.details ?? {})).toEqual(
-      expect.arrayContaining(['name', 'creatorName']),
+      expect.arrayContaining(['name', 'creatorName', 'ownerSecret']),
     )
 
     const created = await client.post<CreateProjectResponse>('/api/projects', {
@@ -79,6 +79,7 @@ describe('creating a Collabo (scenario A)', () => {
         name: 'Dupes',
         creatorName: 'Alhaji',
         memberNames: ['alhaji', 'Mariama', ' mariama ', 'Ibrahim'],
+        ownerSecret: TEST_OWNER_SECRET,
       },
     })
     expect(created.body.members.map((member) => member.name)).toEqual(['Alhaji', 'Mariama', 'Ibrahim'])

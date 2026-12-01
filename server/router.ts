@@ -2,6 +2,7 @@ import { memberAccess, withProject } from './auth.js'
 import { openDatabase } from './db/client.js'
 import { ApiError } from './errors.js'
 import { assertSameOrigin, errorResponse, matchPath } from './http.js'
+import { ownerRoutes } from './ownership/routes.js'
 import { projectRoutes } from './project-routes.js'
 import { sessionRoutes } from './projects/routes.js'
 import type { Method, Route } from './router-types.js'
@@ -12,6 +13,7 @@ import type { Method, Route } from './router-types.js'
  */
 const MEMBER_ROUTES: Route[] = [
   ...sessionRoutes,
+  ...ownerRoutes,
   ...projectRoutes.map(
     (route): Route => ({
       method: route.method,

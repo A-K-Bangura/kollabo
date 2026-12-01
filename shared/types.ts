@@ -2,6 +2,11 @@ import type {
   ActivityAction,
   ActorType,
   AssignmentMode,
+  OwnerAction,
+  OwnershipEvent,
+  OwnershipState,
+  SetupGrantPurpose,
+  TransferStatus,
   ProjectStatus,
   TaskPriority,
   TaskStatus,
@@ -13,6 +18,10 @@ export interface ProjectDto {
   id: string
   name: string
   createdAt: string
+  /** The one member who owns this Collabo, or null while a legacy Collabo waits for an administrator. */
+  ownerMemberId: string | null
+  /** Whether the owner can use owner-only actions yet (see OWNERSHIP_STATES). */
+  ownershipState: OwnershipState
 }
 
 /** One Collabo this browser has joined, as listed in the switcher. Never includes the access code. */
@@ -35,6 +44,8 @@ export interface MemberDto {
   name: string
   /** Removed members stay in the list (inactive) so history keeps its names. */
   isActive: boolean
+  /** True for the Collabo's one current owner. A badge, not a credential: choosing this name proves nothing. */
+  isOwner: boolean
   createdAt: string
 }
 
@@ -142,6 +153,38 @@ export interface NoteRevisionDto {
   createdAt: string
 }
 
+/** A pending ownership hand-over, as everyone in the Collabo may see it. It never includes the secret. */
+export interface OwnershipTransferDto {
+  id: string
+  initiatorMemberId: string
+  initiatorName: string
+  recipientMemberId: string
+  recipientName: string
+  createdAt: string
+  expiresAt: string
+}
+
+/** Who owns the Collabo and whether a hand-over is waiting. Safe for every member to read. */
+export interface OwnershipDto {
+  ownerMemberId: string | null
+  state: OwnershipState
+  /** The one transfer waiting to be accepted, if any (expired ones are not shown). */
+  transfer: OwnershipTransferDto | null
+}
+
+/** A short-lived proof that the owner just presented their secret, good for one action. */
+export interface OwnerProofResponse {
+  proof: string
+  action: OwnerAction
+  expiresAt: string
+}
+
+export interface StartTransferResponse {
+  transfer: OwnershipTransferDto
+  /** Shown once. Give it to the recipient privately (not in the Collabo, not in a link). Only a hash is kept. */
+  acceptanceSecret: string
+}
+
 export interface CreateProjectResponse {
   project: ProjectDto
   members: MemberDto[]
@@ -214,6 +257,55 @@ export interface AdminAuditEntryDto {
   reason: string | null
   summary: Record<string, unknown> | null
   createdAt: string
+}
+
+/** One entry in a Collabo's immutable ownership log, as administrators see it. */
+export interface OwnershipHistoryDto {
+  id: number
+  event: OwnershipEvent
+  fromName: string | null
+  toName: string | null
+  actorType: 'member' | 'admin' | 'system'
+  actorName: string | null
+  reason: string | null
+  createdAt: string
+}
+
+export interface AdminOwnershipCandidateDto {
+  memberId: string
+  name: string
+  isActive: boolean
+  createdAt: string
+}
+
+/** A Collabo that needs an administrator's attention before its owner can act. */
+export interface AdminOwnershipQueueItemDto {
+  projectId: string
+  projectName: string
+  projectStatus: ProjectStatus
+  ownershipState: OwnershipState
+  ownerName: string | null
+  activeMembers: number
+  createdAt: string
+  /** A hint only: the earliest member listed. Nothing proves they created the Collabo. */
+  earliestMember: string | null
+  hasPendingSetup: boolean
+}
+
+export interface AdminOwnershipDto extends OwnershipDto {
+  ownerName: string | null
+  credentialSet: boolean
+  pendingSetup: { purpose: SetupGrantPurpose; expiresAt: string; attemptsLeft: number } | null
+  candidates: AdminOwnershipCandidateDto[]
+  history: OwnershipHistoryDto[]
+  transferStatusCounts: Partial<Record<TransferStatus, number>>
+}
+
+/** An administrator issued a single-use setup secret. Shown once. */
+export interface AdminSetupGrantResponse {
+  ownership: AdminOwnershipDto
+  setupSecret: string
+  expiresAt: string
 }
 
 export interface AdminAccountDto {

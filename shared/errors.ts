@@ -27,6 +27,19 @@ export const API_ERROR_MESSAGES = {
   ASSIGNEE_CONFLICT:
     "This person's progress changed since you last refreshed. Refresh the task and try again.",
   REASON_REQUIRED: 'A reason is required for this action.',
+  OWNER_REQUIRED: 'Only the owner of this Collabo can do that.',
+  OWNER_PROOF_REQUIRED: 'Confirm your owner PIN or passphrase to continue.',
+  OWNER_SECRET_INVALID: "That PIN or passphrase isn't right.",
+  OWNER_LOCKED: 'Too many wrong attempts. Owner actions are locked for a while. Please try again later.',
+  OWNER_SETUP_REQUIRED:
+    "The owner hasn't finished setting up yet. A platform administrator has to authorise that first.",
+  OWNERSHIP_UNRESOLVED:
+    "This Collabo's owner has not been confirmed yet. A platform administrator needs to resolve that first.",
+  OWNER_CANNOT_BE_REMOVED: 'The owner cannot be removed. Transfer ownership to someone else first.',
+  TRANSFER_EXISTS: 'An ownership transfer is already waiting to be accepted. Cancel it first.',
+  TRANSFER_NOT_FOUND: 'That ownership transfer could not be found.',
+  TRANSFER_INVALID: "That transfer code isn't valid, or the transfer has expired.",
+  SETUP_SECRET_INVALID: "That setup code isn't valid, or it has expired.",
   TASK_NOT_FOUND: 'That task could not be found. It may have been deleted.',
   TASK_CONFLICT: 'This task has changed since you last refreshed. Refresh it before editing.',
   ADMIN_REQUIRED: 'Sign in as a platform administrator to continue.',

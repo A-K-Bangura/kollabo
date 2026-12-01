@@ -2,6 +2,14 @@ import { projectRoutes } from '../project-routes.js'
 import type { Route } from '../router-types.js'
 import { authRoutes } from './auth-routes.js'
 import {
+  assignOwnerHandler,
+  cancelTransferAdminHandler,
+  ownershipQueueHandler,
+  projectOwnershipHandler,
+  resetOwnerSecretHandler,
+  setupGrantHandler,
+} from './ownership-handlers.js'
+import {
   asAdmin,
   auditLogHandler,
   createAdminHandler,
@@ -41,6 +49,13 @@ const ADMIN_ROUTES: Route[] = [
   { method: 'POST', path: '/api/admin/projects/:projectId/restore', handler: restoreProjectHandler },
   { method: 'POST', path: '/api/admin/projects/:projectId/rotate-code', handler: rotateCodeHandler },
   { method: 'GET', path: '/api/admin/projects/:projectId/audit', handler: projectAuditHandler },
+
+  { method: 'GET', path: '/api/admin/ownership/queue', handler: ownershipQueueHandler },
+  { method: 'GET', path: '/api/admin/projects/:projectId/ownership', handler: projectOwnershipHandler },
+  { method: 'POST', path: '/api/admin/projects/:projectId/ownership/assign', handler: assignOwnerHandler },
+  { method: 'POST', path: '/api/admin/projects/:projectId/ownership/setup-grant', handler: setupGrantHandler },
+  { method: 'POST', path: '/api/admin/projects/:projectId/ownership/reset-secret', handler: resetOwnerSecretHandler },
+  { method: 'POST', path: '/api/admin/projects/:projectId/ownership/cancel-transfer', handler: cancelTransferAdminHandler },
 
   { method: 'GET', path: '/api/admin/audit', handler: auditLogHandler },
 
