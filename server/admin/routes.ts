@@ -16,6 +16,7 @@ import {
   resumeProjectHandler,
   retryJobHandler,
   runDailyHandler,
+  setTimezoneHandler,
 } from './notifications-handlers.js'
 import {
   assignOwnerHandler,
@@ -85,6 +86,7 @@ const ADMIN_ROUTES: Route[] = [
   { method: 'GET', path: '/api/admin/projects/:projectId/contacts', handler: projectContactsHandler },
   { method: 'POST', path: '/api/admin/projects/:projectId/members/:memberId/whatsapp/clear', handler: clearContactHandler },
   { method: 'PATCH', path: '/api/admin/projects/:projectId/notification-settings', handler: adminSettingsHandler },
+  { method: 'PUT', path: '/api/admin/projects/:projectId/timezone', handler: setTimezoneHandler },
   { method: 'POST', path: '/api/admin/projects/:projectId/notifications/pause', handler: pauseProjectHandler },
   { method: 'POST', path: '/api/admin/projects/:projectId/notifications/resume', handler: resumeProjectHandler },
 

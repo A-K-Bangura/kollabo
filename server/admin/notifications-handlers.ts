@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import {
   adminJobsQuerySchema,
+  adminTimezoneSchema,
   adminNotificationSettingsPatchSchema,
   optionalReasonBodySchema,
   requiredReasonBodySchema,
@@ -11,6 +12,7 @@ import { ApiError } from '../errors.js'
 import { json, noContent, parseId, parseQuery, readJson, type RequestContext } from '../http.js'
 import { adminClearContact, listContacts } from '../contacts/service.js'
 import { runDaily } from '../notifications/daily.js'
+import { cancelQueued } from '../notifications/outbox.js'
 import { dispatchDue, reconcileStatuses } from '../notifications/dispatch.js'
 import { pausePlatform, resumePlatform } from '../notifications/platform.js'
 import { adminUpdateSettings, setProjectPaused } from '../notifications/settings-service.js'
@@ -120,9 +122,44 @@ export const dispatchNowHandler = adminHandler(
 
 /* --------------------------------- per project ------------------------------ */
 
-export const projectContactsHandler = adminHandler(async (ctx) =>
-  json({ contacts: await listContacts(ctx.db, projectIdParam(ctx)) }),
-)
+export const projectContactsHandler = adminHandler(async (ctx) => {
+  const projectId = projectIdParam(ctx)
+  const project = await ctx.db.query.projects.findFirst({
+    where: eq(projects.id, projectId),
+    columns: { timezone: true, notificationsPausedAt: true },
+  })
+  if (!project) throw new ApiError('PROJECT_NOT_FOUND')
+  return json({
+    contacts: await listContacts(ctx.db, projectId),
+    timezone: project.timezone,
+    paused: project.notificationsPausedAt !== null,
+  })
+})
+
+/**
+ * Sets the time zone a Collabo's reminder dates are worked out in. Reminders still waiting were dated
+ * under the old zone, so they are withdrawn; the next daily run queues the right ones again.
+ */
+export const setTimezoneHandler = adminHandler(async (ctx, admin) => {
+  const projectId = projectIdParam(ctx)
+  const { timezone, reason } = await readJson(ctx.request, adminTimezoneSchema)
+  const project = await ctx.db.query.projects.findFirst({ where: eq(projects.id, projectId), columns: { timezone: true, status: true } })
+  if (!project) throw new ApiError('PROJECT_NOT_FOUND')
+  if (project.status === 'deleted') throw new ApiError('PROJECT_STATE_INVALID')
+  if (project.timezone !== timezone) {
+    await ctx.db.update(projects).set({ timezone }).where(eq(projects.id, projectId))
+    await cancelQueued(ctx.db, { projectId, events: ['upcoming', 'overdue'] }, 'timezone_changed')
+  }
+  await audit(ctx, admin, {
+    action: 'project.timezone',
+    targetType: 'project',
+    targetId: projectId,
+    projectId,
+    reason,
+    summary: { from: project.timezone, to: timezone },
+  })
+  return json({ timezone })
+})
 
 export const clearContactHandler = adminHandler(async (ctx, admin) => {
   const projectId = projectIdParam(ctx)

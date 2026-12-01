@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/Button'
 import { ErrorState, Skeleton } from '@/components/ui/feedback'
+import { TextField } from '@/components/ui/fields'
 import { adminApi } from '@/lib/adminApi'
 import { adminKeys } from './hooks'
 import { ReasonPrompt } from './ReasonPrompt'
@@ -17,7 +18,7 @@ const LABEL: Record<NotificationCategory, string> = {
   completion: 'Task completed (to the owner)',
 }
 
-type Action = { kind: 'clear'; memberId: string; name: string } | { kind: 'toggle'; category: NotificationCategory; value: boolean } | { kind: 'pause' } | null
+type Action = { kind: 'zone' } | { kind: 'clear'; memberId: string; name: string } | { kind: 'toggle'; category: NotificationCategory; value: boolean } | { kind: 'pause' } | null
 
 /** A Collabo's WhatsApp numbers (masked), what it allows to be sent, and a switch to pause everything for it. */
 export function AdminMessagingPanel({ projectId, deleted }: { projectId: string; deleted: boolean }) {
@@ -26,6 +27,7 @@ export function AdminMessagingPanel({ projectId, deleted }: { projectId: string;
   const jobs = useQuery({ queryKey: [...adminKeys.jobs, projectId], queryFn: () => adminApi.jobs({ projectId, limit: 5 }) })
   const [action, setAction] = useState<Action>(null)
   const [settings, setSettings] = useState<Partial<Record<NotificationCategory, boolean>>>({})
+  const [zone, setZone] = useState('')
 
   if (contacts.isPending) return <Skeleton className="h-32 w-full" />
   if (contacts.isError) return <ErrorState message="Couldn’t load messaging." onRetry={() => void contacts.refetch()} />
@@ -51,12 +53,12 @@ export function AdminMessagingPanel({ projectId, deleted }: { projectId: string;
         </div>
 
         <div>
-          <p className="mb-1 text-sm font-medium">Numbers on file ({contacts.data.length})</p>
-          {contacts.data.length === 0 ? (
+          <p className="mb-1 text-sm font-medium">Numbers on file ({contacts.data.contacts.length})</p>
+          {contacts.data.contacts.length === 0 ? (
             <p className="text-sm text-muted">Nobody here has set up WhatsApp.</p>
           ) : (
             <ul className="divide-y divide-line text-[15px]">
-              {contacts.data.map((contact) => (
+              {contacts.data.contacts.map((contact) => (
                 <li key={contact.memberId} className="flex items-center gap-3 py-2">
                   <span className="min-w-0 flex-1">
                     <span className="font-medium">{contact.memberName}</span>
@@ -85,6 +87,16 @@ export function AdminMessagingPanel({ projectId, deleted }: { projectId: string;
             </ul>
           </div>
         )}
+
+        <div>
+          <p className="text-sm font-medium">Time zone for reminders</p>
+          <p className="text-sm text-muted">
+            “The day before” and “the day after” are this Collabo’s own calendar days in <strong className="font-medium text-ink">{contacts.data.timezone}</strong>.
+          </p>
+          <Button className="mt-2" size="sm" variant="secondary" disabled={deleted} onClick={() => { setZone(contacts.data.timezone); setAction({ kind: 'zone' }) }}>
+            Change time zone
+          </Button>
+        </div>
 
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" disabled={deleted} onClick={() => setAction({ kind: 'pause' })}>Pause all messages for this Collabo</Button>
@@ -119,6 +131,21 @@ export function AdminMessagingPanel({ projectId, deleted }: { projectId: string;
           toast.success('Saved')
         }}
       />
+      <ReasonPrompt
+        open={action?.kind === 'zone'}
+        onClose={() => setAction(null)}
+        title="Change the time zone?"
+        description="Reminders still waiting are withdrawn and queued again by the next daily run, dated in the new zone."
+        confirmLabel="Change"
+        confirmDisabled={zone.trim().length < 3}
+        onConfirm={async (reason) => {
+          await adminApi.setTimezone(projectId, zone.trim(), reason)
+          toast.success('Time zone changed')
+          await reload()
+        }}
+      >
+        <TextField label="IANA time zone" value={zone} onChange={(event) => setZone(event.target.value)} hint="For example Africa/Freetown, Europe/London, America/New_York" autoComplete="off" />
+      </ReasonPrompt>
       <ReasonPrompt
         open={action?.kind === 'pause'}
         onClose={() => setAction(null)}

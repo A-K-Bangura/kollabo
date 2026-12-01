@@ -151,7 +151,9 @@ export const adminApi = {
   dispatchNow: (reason: string) =>
     request<Record<string, unknown>>('POST', '/api/admin/notifications/dispatch', { body: { reason } }),
   projectContacts: (projectId: string) =>
-    request<{ contacts: AdminContactDto[] }>('GET', `${projectPath(projectId)}/contacts`).then((r) => r.contacts),
+    request<{ contacts: AdminContactDto[]; timezone: string; paused: boolean }>('GET', `${projectPath(projectId)}/contacts`),
+  setTimezone: (projectId: string, timezone: string, reason: string) =>
+    request<{ timezone: string }>('PUT', `${projectPath(projectId)}/timezone`, { body: { timezone, reason } }),
   clearContact: (projectId: string, memberId: string, reason: string) =>
     request<void>('POST', `${projectPath(projectId)}/members/${memberId}/whatsapp/clear`, { body: { reason } }),
   updateProjectNotifications: (projectId: string, patch: Partial<Record<'assignment' | 'upcoming' | 'overdue' | 'completion', boolean>>, reason: string) =>

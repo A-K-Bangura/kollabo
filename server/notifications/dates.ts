@@ -1,18 +1,12 @@
+import { isValidTimeZone } from '../../shared/timezone.js'
+
 /**
  * Calendar dates for reminders. A due date is a plain calendar day (no time, no zone); "today" is
  * whatever day it is in the Collabo's own time zone. Working in `YYYY-MM-DD` strings throughout
  * means there is no instant to be off by an hour when clocks change.
  */
 
-/** Whether this is a time zone name the runtime knows (so a bad value never reaches a query). */
-export function isValidTimeZone(timeZone: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone })
-    return true
-  } catch {
-    return false
-  }
-}
+export { isValidTimeZone }
 
 /** The calendar date it is, at this instant, in that time zone. */
 export function localDate(at: Date, timeZone: string): string {

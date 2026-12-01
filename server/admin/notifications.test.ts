@@ -261,6 +261,32 @@ describe('contacts and settings, from the administrators’ side', () => {
   })
 })
 
+describe('the time zone reminders are dated in', () => {
+  it('is shown, can be changed with a reason, is validated, withdraws reminders dated under the old zone, and is audited', async () => {
+    const { collabo } = await oneMessage()
+    const path = `/api/admin/projects/${collabo.projectId}/timezone`
+    const shown = await admin.get<{ timezone: string; paused: boolean }>(`/api/admin/projects/${collabo.projectId}/contacts`)
+    expect(shown.body).toMatchObject({ timezone: 'Africa/Freetown', paused: false })
+
+    expect((await admin.put<ApiErrorBody>(path, { body: { timezone: 'Mars/Olympus', reason: 'Typo test' } })).status).toBe(400)
+    expect((await admin.put<ApiErrorBody>(path, { body: { timezone: 'Europe/London' } })).status).toBe(400) // reason is mandatory
+
+    await database.db.insert(notificationJobs).values({
+      projectId: collabo.projectId, memberId: collabo.member('Mariama').id, event: 'upcoming', targetDate: '2027-03-10',
+      scheduleRevision: 1, dedupeKey: `u:test:${collabo.projectId}`, expiresAt: sql`now() + interval '1 day'`,
+    })
+    const changed = await admin.put<{ timezone: string }>(path, { body: { timezone: 'Europe/London', reason: 'They are based in London' } })
+    expect(changed.body.timezone).toBe('Europe/London')
+    expect((await database.db.select().from(projects).where(eq(projects.id, collabo.projectId)))[0]?.timezone).toBe('Europe/London')
+    const reminder = (await database.db.select().from(notificationJobs).where(eq(notificationJobs.projectId, collabo.projectId))).find((job) => job.event === 'upcoming')
+    expect(reminder).toMatchObject({ status: 'cancelled', cancellationReason: 'timezone_changed' })
+
+    const audit = await admin.get<Paged<AdminAuditEntryDto>>(`/api/admin/projects/${collabo.projectId}/audit`)
+    expect(audit.body.items[0]).toMatchObject({ action: 'project.timezone', reason: 'They are based in London', summary: { from: 'Africa/Freetown', to: 'Europe/London' } })
+    expect((await new TestClient().put(path, { body: { timezone: 'UTC', reason: 'No session' } })).status).toBe(401)
+  })
+})
+
 describe('who can reach the controls', () => {
   it('keeps every messaging control out of reach of project members and signed-out clients', async () => {
     const collabo: Collabo = await createCollabo()

@@ -12,6 +12,7 @@ import {
 } from './constants.js'
 import { normalizeOneTimeSecret } from './one-time-secret.js'
 import { normalizePhone, PHONE_HELP } from './phone.js'
+import { isValidTimeZone } from './timezone.js'
 import { normalizeOwnerSecret, OWNER_SECRET_MAX, ownerSecretProblem } from './owner-secret.js'
 
 const requiredText = (label: string, max: number) =>
@@ -353,6 +354,12 @@ export const adminJobsQuerySchema = pageQuerySchema.extend({
   status: z.enum(['all', ...JOB_STATUSES]).default('all'),
   event: z.enum(['all', ...NOTIFICATION_EVENTS]).default('all'),
   projectId: uuidSchema.optional(),
+})
+
+/** The IANA time zone a Collabo's reminder dates are worked out in (always with a reason). */
+export const adminTimezoneSchema = z.object({
+  timezone: z.string().trim().max(64).refine(isValidTimeZone, 'Use a time zone name such as Africa/Freetown'),
+  reason: reasonSchema,
 })
 
 /** Actions that must always be explained. */

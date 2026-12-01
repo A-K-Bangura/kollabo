@@ -68,21 +68,26 @@ governs migration compatibility and the spec governs desired behaviour (spec §2
 
 | File | Kind | Content |
 |---|---|---|
-| `0004_v3_schema` | generated | `projects`: `owner_member_id`, `ownership_state`, `timezone`, `notifications_paused_at`; `tasks.schedule_revision`; new tables for credentials, setup grants, transfers, history, proofs, contacts, consents, OTP challenges, settings, jobs, attempts, platform settings. |
-| `0005_v3_backfill` | hand-written, idempotent | D1 owner resolution; one default `project_notification_settings` row per existing project; `timezone` default. |
-| `0006_v3_guards` | hand-written | Append-only triggers (history, consents, attempts); owner-must-stay-active trigger on `members`; payload-immutability trigger on jobs. |
+| `0004_v3_ownership` | generated | `projects`: `owner_member_id` (composite FK to `members`), `ownership_state`, `owner_credential_version`, `timezone`, `notifications_paused_at`; `tasks.schedule_revision`; owner credentials, setup grants, transfers, immutable ownership history, used proof nonces. |
+| `0005_v3_ownership_backfill` | hand-written, idempotent | D1 owner resolution (only a sole member is provable); every other existing Collabo stays `unresolved`. |
+| `0006_v3_ownership_guards` | hand-written | Append-only ownership history; owner must be an active member of that Collabo and cannot be deactivated while owner. |
+| `0007_v3_notifications` | generated | Contacts, phone-check challenges, append-only consent log, per-Collabo settings, the outbox (`notification_jobs`, incl. `maybe_sent`), `notification_attempts`, the single-row platform switch. |
+| `0008_v3_notifications_guards` | hand-written | Default settings for every existing Collabo and the platform row; append-only attempts and consents; a trigger making a frozen message body immutable (erasable only once finished). |
+
+> **As built.** The plan above originally listed three migrations; it grew to five as the work was done in phases.
+> The outcome, what was and was not verified, the rollout and the rollback are in [`V3_HANDOVER.md`](V3_HANDOVER.md).
 
 `ownership_state` defaults to `unresolved`, so a project created by an *older* app version after
 the migration is queued for admin resolution rather than left ownerless and invisible. Existing
 V2 code ignores every new column and table.
 
-**Before production:** create a Neon branch from production, apply 0004–0006 there, run
+**Before production:** create a Neon branch from production, apply 0004–0008 there, run
 `npm run db:v3:verify` and `npm run db:v3:report`, and only then run `npm run db:migrate` on
 production. **Rollback:** redeploy the previous application version (V2 code works unchanged on the
 migrated schema, apart from the owner-stays-active trigger, which rejects deactivating an owner);
 for the database use Neon point-in-time restore or the branch backup. `docs/V3_ROLLBACK.sql`
 drops the V3 objects in reverse order for an intentional full revert (it destroys V3-only data:
-contacts, consents, jobs).
+contacts, consents, jobs); it is tested against a real PostgreSQL.
 
 ## 4. Risks
 
