@@ -48,7 +48,10 @@ export async function adminUpdateSettings(
   return { before, after: toSettingsDto(row) }
 }
 
-/** Pauses or resumes ALL messages for one Collabo. Pausing withdraws what is queued: a message is never held back and sent later out of context. */
+/**
+ * Pauses or resumes ALL messages for one Collabo. Pausing sends nothing and queues nothing new, and what was
+ * already waiting is held (not dropped): it goes out after a resume if it is still wanted and has not expired.
+ */
 export async function setProjectPaused(db: Database, projectId: string, paused: boolean): Promise<boolean> {
   const [project] = await db
     .select({ pausedAt: projects.notificationsPausedAt })

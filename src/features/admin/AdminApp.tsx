@@ -5,6 +5,8 @@ import { AdminGate, AdminShell, SetupGuard } from './AdminShell'
 import { AdminSetupPage } from './AdminSetupPage'
 import { AdminsPage } from './AdminsPage'
 import { AuditPage } from './AuditPage'
+import { MessagesPage } from './MessagesPage'
+import { OwnershipQueuePage } from './OwnershipQueuePage'
 import { DashboardPage } from './DashboardPage'
 import { ProjectDirectoryPage } from './ProjectDirectoryPage'
 
@@ -24,6 +26,8 @@ export function AdminApp() {
             <Route index element={<DashboardPage />} />
             <Route path="projects" element={<ProjectDirectoryPage />} />
             <Route path="projects/:projectId" element={<AdminProjectPage />} />
+            <Route path="ownership" element={<OwnershipQueuePage />} />
+            <Route path="messages" element={<MessagesPage />} />
             <Route path="audit" element={<AuditPage />} />
             <Route path="admins" element={<AdminsPage />} />
           </Route>

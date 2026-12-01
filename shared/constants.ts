@@ -117,6 +117,9 @@ export const LIMITS = {
  */
 export const MEMBER_HEADER = 'x-member-id'
 
+/** Header carrying a fresh owner proof (see server/ownership/proof.ts). Never a cookie. */
+export const OWNER_PROOF_HEADER = 'x-owner-proof'
+
 export type TaskStatus = (typeof TASK_STATUSES)[number]
 export type AssignmentMode = (typeof ASSIGNMENT_MODES)[number]
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number]

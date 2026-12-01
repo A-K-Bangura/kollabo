@@ -17,6 +17,8 @@ import { ApiClientError } from '@/lib/api'
 import { adminApi } from '@/lib/adminApi'
 import { cn } from '@/lib/cn'
 import { relativeTime } from '@/lib/dates'
+import { AdminMessagingPanel } from './AdminMessagingPanel'
+import { AdminOwnershipPanel } from './AdminOwnershipPanel'
 import { AuditEntries } from './AuditEntries'
 import { adminKeys } from './hooks'
 import { ProjectActions } from './ProjectActions'
@@ -124,6 +126,8 @@ function ProjectView({ project, tab }: { project: AdminProjectSummaryDto; tab: T
             <SectionHeading id="facts-heading">Details</SectionHeading>
             <Facts project={project} />
           </section>
+          <AdminOwnershipPanel projectId={project.id} deleted={project.status === 'deleted'} />
+          <AdminMessagingPanel projectId={project.id} deleted={project.status === 'deleted'} />
           <ProjectActions project={project} />
         </div>
       )}

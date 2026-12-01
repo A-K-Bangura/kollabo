@@ -3,6 +3,9 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { RefreshBar } from '@/components/layout/RefreshBar'
 import { Button } from '@/components/ui/Button'
 import { useCurrentProject } from '@/features/session/context'
+import { NotificationSettingsSection } from '@/features/owner/NotificationSettingsSection'
+import { OwnershipSection } from '@/features/owner/OwnershipSection'
+import { WhatsappSection } from '@/features/owner/WhatsappSection'
 import { useLeaveCollabo } from '@/features/session/hooks'
 import { AccessSection } from './AccessSection'
 import { useMemberLookup } from './hooks'
@@ -24,6 +27,9 @@ export function TeamPage() {
       </PageHeader>
 
       <MembersSection />
+      <OwnershipSection />
+      <WhatsappSection />
+      <NotificationSettingsSection />
       <AccessSection />
       <InstallSection />
 

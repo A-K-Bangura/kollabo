@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { OWNER_ACTIONS, type OwnerAction } from '../../shared/constants.js'
+import { OWNER_ACTIONS, OWNER_PROOF_HEADER, type OwnerAction } from '../../shared/constants.js'
 import type { Database } from '../db/client.js'
 import { ownerProofUses } from '../db/schema.js'
 import { sql } from 'drizzle-orm'
@@ -7,8 +7,7 @@ import { ApiError, pgErrorCode, UNIQUE_VIOLATION } from '../errors.js'
 import { hashesMatch, keyedHash, randomToken } from '../security/tokens.js'
 import { OWNER_PROOF_TTL_SECONDS } from './policy.js'
 
-/** The request header an owner proof travels in. Deliberately not a cookie: nothing about it is ambient. */
-export const OWNER_PROOF_HEADER = 'x-owner-proof'
+export { OWNER_PROOF_HEADER }
 
 /**
  * What a fresh proof says. It is valid for ONE action, in ONE Collabo, for ONE owner, under ONE

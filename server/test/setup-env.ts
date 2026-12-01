@@ -12,3 +12,10 @@ process.env.CRON_SECRET = 'test-cron-secret-0123456789abcdef0123456789abcdef'
 import { enableCheapSecretHashingForTests } from '../security/secret-hash.js'
 
 enableCheapSecretHashingForTests()
+
+// "Send right after the change commits" is background work that fires on a timer. In tests that would
+// land in whatever test happens to be running by then, so by default it is dropped; the few tests
+// about that behaviour install their own runner and run the work themselves.
+import { discardBackgroundWork, setBackgroundRunner } from '../notifications/outbox.js'
+
+setBackgroundRunner(discardBackgroundWork)

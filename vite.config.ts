@@ -15,8 +15,8 @@ export default defineConfig({
     },
   },
   build: {
-    // The whole app is one ~185 kB (gzipped) bundle; splitting it would only add requests.
-    chunkSizeWarningLimit: 700,
+    // The whole app is one ~210 kB (gzipped) bundle; splitting it would only add requests.
+    chunkSizeWarningLimit: 760,
   },
   test: {
     environment: 'node',

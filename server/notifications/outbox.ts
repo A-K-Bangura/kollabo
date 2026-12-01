@@ -202,6 +202,9 @@ export const cancelTaskJobs = (db: Database, projectId: string, taskId: string, 
 
 let runner: ((work: () => Promise<void>) => void) | null = null
 
+/** A runner that drops the work. Tests use it so no background send can fire during an unrelated test. */
+export const discardBackgroundWork = (): void => undefined
+
 /** Test seam: capture background work so a test can run it deterministically (`null` restores the real behaviour). */
 export function setBackgroundRunner(next: ((work: () => Promise<void>) => void) | null): void {
   runner = next

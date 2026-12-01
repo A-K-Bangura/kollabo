@@ -60,6 +60,9 @@ export function projectKeysFor(keyPrefix: readonly string[]) {
     task: (id: string) => [...keyPrefix, 'task', id] as const,
     taskActivity: (id: string) => [...keyPrefix, 'task', id, 'activity'] as const,
     taskNotes: (id: string) => [...keyPrefix, 'task', id, 'notes'] as const,
+    ownership: [...keyPrefix, 'ownership'] as const,
+    whatsapp: [...keyPrefix, 'whatsapp'] as const,
+    notificationSettings: [...keyPrefix, 'notification-settings'] as const,
   }
 }
 

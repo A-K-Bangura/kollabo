@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { ApiErrorBody } from '../../shared/errors.js'
 import { notificationAttempts, notificationJobs, notificationPlatform } from '../db/schema.js'
 import { dispatchDue, reconcileStatuses } from '../notifications/dispatch.js'
-import { setBackgroundRunner } from '../notifications/outbox.js'
+import { discardBackgroundWork, setBackgroundRunner } from '../notifications/outbox.js'
 import { pausePlatform, resumePlatform } from '../notifications/platform.js'
 import { createCollabo, createTask, type Collabo } from '../test/client.js'
 import { seedContact } from '../test/contacts.js'
@@ -660,7 +660,7 @@ describe('sending right after a change commits', () => {
       await work[0]!()
       expect(provider.requests).toHaveLength(1)
     } finally {
-      setBackgroundRunner(null)
+      setBackgroundRunner(discardBackgroundWork)
     }
   })
 
@@ -679,7 +679,7 @@ describe('sending right after a change commits', () => {
       await assign(nobody, 'Nobody to tell', ['Sia'])
       expect(work).toHaveLength(0)
     } finally {
-      setBackgroundRunner(null)
+      setBackgroundRunner(discardBackgroundWork)
     }
   })
 })

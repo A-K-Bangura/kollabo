@@ -15,7 +15,9 @@
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
     "admin:create": "tsx scripts/create-admin.ts",
-    "db:v2:verify": "tsx scripts/db-verify.ts"
+    "db:v2:verify": "tsx scripts/db-verify.ts",
+    "db:v3:verify": "tsx scripts/db-verify-v3.ts",
+    "db:v3:report": "tsx scripts/ownership-report.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.9.1",
@@ -39,12 +41,14 @@
     "@electric-sql/pglite": "^0.5.8",
     "@tailwindcss/vite": "^4.3.3",
     "@types/node": "^24.13.3",
+    "@types/pg": "^8.23.1",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",
     "drizzle-kit": "^0.31.11",
     "oxlint": "^1.81.0",
+    "pg": "^8.23.1",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
     "typescript": "~6.0.2",
