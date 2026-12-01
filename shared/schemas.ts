@@ -2,13 +2,16 @@ import { z } from 'zod'
 import { normalizeAccessCode } from './access-code.js'
 import {
   ASSIGNMENT_MODES,
+  JOB_STATUSES,
   LIMITS,
+  NOTIFICATION_EVENTS,
   OWNER_ACTIONS,
   PROJECT_STATUSES,
   TASK_PRIORITIES,
   TASK_STATUSES,
 } from './constants.js'
 import { normalizeOneTimeSecret } from './one-time-secret.js'
+import { normalizePhone, PHONE_HELP } from './phone.js'
 import { normalizeOwnerSecret, OWNER_SECRET_MAX, ownerSecretProblem } from './owner-secret.js'
 
 const requiredText = (label: string, max: number) =>
@@ -154,6 +157,44 @@ export const changeOwnerSecretSchema = z.object({ newOwnerSecret: ownerSecretSch
 
 /** An administrator naming who owns a Collabo (always with a reason, which is audited). */
 export const adminAssignOwnerSchema = z.object({ memberId: uuidSchema, reason: reasonSchema })
+
+/** Asking for a code for this number. The country code is required; spaces and dashes are forgiven. */
+export const startVerificationSchema = z.object({
+  phone: z
+    .string()
+    .max(40, 'That number is too long')
+    .transform((value, ctx) => {
+      const phone = normalizePhone(value)
+      if (phone === null) {
+        ctx.issues.push({ code: 'custom', message: PHONE_HELP, input: value })
+        return z.NEVER
+      }
+      return phone
+    }),
+})
+
+/** The six-digit code, and (when it completes setting up messages) the explicit agreement. */
+export const verifyCodeSchema = z.object({
+  code: z
+    .string()
+    .transform((value) => value.replace(/\s/g, ''))
+    .pipe(z.string().regex(/^[0-9]{6}$/, 'Enter the 6-digit code')),
+  consent: z.boolean().optional(),
+})
+
+/** Switching message categories on or off for a Collabo. */
+export const notificationSettingsPatchSchema = z
+  .object({
+    assignment: z.boolean().optional(),
+    upcoming: z.boolean().optional(),
+    overdue: z.boolean().optional(),
+    completion: z.boolean().optional(),
+  })
+  .refine((patch) => Object.values(patch).some((value) => value !== undefined), { message: 'Nothing to change.' })
+
+export const adminNotificationSettingsPatchSchema = notificationSettingsPatchSchema.and(
+  z.object({ reason: reasonSchema }),
+)
 
 export const createSessionSchema = z.object({ code: accessCodeSchema })
 
@@ -305,6 +346,13 @@ export const adminAuditQuerySchema = pageQuerySchema.extend({
 /** `?state=` for the ownership resolution queue. */
 export const adminOwnershipQueueQuerySchema = pageQuerySchema.extend({
   state: z.enum(['all', 'unresolved', 'setup_required']).default('all'),
+})
+
+/** `?status=&event=&projectId=` for the message queue. */
+export const adminJobsQuerySchema = pageQuerySchema.extend({
+  status: z.enum(['all', ...JOB_STATUSES]).default('all'),
+  event: z.enum(['all', ...NOTIFICATION_EVENTS]).default('all'),
+  projectId: uuidSchema.optional(),
 })
 
 /** Actions that must always be explained. */

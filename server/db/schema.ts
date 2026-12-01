@@ -20,17 +20,31 @@ import {
   ACTIVITY_ACTIONS,
   ACTOR_TYPES,
   ASSIGNMENT_MODES,
+  CONTACT_EVENTS,
   DEFAULT_TIMEZONE,
+  JOB_STATUSES,
+  NOTIFICATION_EVENTS,
   OWNERSHIP_EVENTS,
   OWNERSHIP_STATES,
   PROJECT_STATUSES,
+  PROVIDER_HEALTH,
+  PROVIDER_STATUSES,
   SETUP_GRANT_PURPOSES,
   SETUP_GRANT_STATUSES,
   TASK_PRIORITIES,
   TASK_STATUSES,
   TRANSFER_STATUSES,
+  VERIFICATION_PURPOSES,
+  VERIFICATION_STATUSES,
 } from '../../shared/constants.js'
 
+export const notificationEventEnum = pgEnum('notification_event', NOTIFICATION_EVENTS)
+export const jobStatusEnum = pgEnum('notification_job_status', JOB_STATUSES)
+export const providerStatusEnum = pgEnum('provider_message_status', PROVIDER_STATUSES)
+export const verificationPurposeEnum = pgEnum('verification_purpose', VERIFICATION_PURPOSES)
+export const verificationStatusEnum = pgEnum('verification_status', VERIFICATION_STATUSES)
+export const contactEventEnum = pgEnum('contact_event', CONTACT_EVENTS)
+export const providerHealthEnum = pgEnum('provider_health', PROVIDER_HEALTH)
 export const ownershipStateEnum = pgEnum('ownership_state', OWNERSHIP_STATES)
 export const transferStatusEnum = pgEnum('transfer_status', TRANSFER_STATUSES)
 export const setupGrantPurposeEnum = pgEnum('setup_grant_purpose', SETUP_GRANT_PURPOSES)
@@ -730,6 +744,286 @@ export const ownerProofUses = pgTable(
     usedAt: timestamp('used_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index('owner_proof_uses_expires_idx').on(table.expiresAt)],
+)
+
+/* -------------------------------------------------------------------------- */
+/* WhatsApp contacts and notifications (V3)                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A member's own WhatsApp number, per Collabo (there is no global person account). A row exists
+ * only for a number whose owner proved control of it with a code; until then there is only a
+ * challenge. The number is encrypted at rest and findable only through a keyed blind index; lists
+ * and APIs show a masked form. `opted_out_at` switches messages off without forgetting the
+ * verified number, so turning them back on needs a fresh code to that same number.
+ */
+export const memberWhatsappContacts = pgTable(
+  'member_whatsapp_contacts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    memberId: uuid('member_id').notNull(),
+    /** AES-256-GCM of the E.164 number (see security/contact-crypto.ts). */
+    phoneCiphertext: text('phone_ciphertext').notNull(),
+    /** Keyed HMAC of the number: lets the database enforce "one member per number" without decrypting. */
+    phoneHash: text('phone_hash').notNull(),
+    phoneMasked: text('phone_masked').notNull(),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }).notNull(),
+    /** What was agreed to, and when. The exact wording is kept so the record stays true if the text changes. */
+    consentVersion: text('consent_version').notNull(),
+    consentText: text('consent_text').notNull(),
+    consentedAt: timestamp('consented_at', { withTimezone: true }).notNull(),
+    optedOutAt: timestamp('opted_out_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'member_whatsapp_contacts_member_fk',
+      columns: [table.memberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    unique('member_whatsapp_contacts_member_unique').on(table.projectId, table.memberId),
+    // One person per number inside a Collabo: stops two names sharing (or one taking over) a number.
+    unique('member_whatsapp_contacts_phone_unique').on(table.projectId, table.phoneHash),
+  ],
+)
+
+/** One phone check (a code sent to a number). Codes are hashed, expire, and allow few guesses and resends. */
+export const memberPhoneVerifications = pgTable(
+  'member_phone_verifications',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    memberId: uuid('member_id').notNull(),
+    purpose: verificationPurposeEnum('purpose').notNull(),
+    status: verificationStatusEnum('status').notNull().default('pending'),
+    /** The number the code goes to (encrypted). */
+    phoneCiphertext: text('phone_ciphertext').notNull(),
+    phoneHash: text('phone_hash').notNull(),
+    phoneMasked: text('phone_masked').notNull(),
+    /**
+     * For `authorise_change`: the NEW number the member wants, to be checked once the number
+     * already on file has proved itself. Encrypted; null for every other purpose.
+     */
+    nextPhoneCiphertext: text('next_phone_ciphertext'),
+    nextPhoneHash: text('next_phone_hash'),
+    nextPhoneMasked: text('next_phone_masked'),
+    /** Keyed hash of the code, bound to this challenge's id and purpose. Never the code. */
+    codeHash: text('code_hash').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    /** Times a new code was sent for this challenge (the first send does not count). */
+    resends: integer('resends').notNull().default(0),
+    lastSentAt: timestamp('last_sent_at', { withTimezone: true }).notNull().defaultNow(),
+    /** False when the number belongs to someone else in this Collabo: nothing is sent, and the answer looks the same. */
+    deliverable: boolean('deliverable').notNull().default(true),
+    createdAt: createdAt(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      name: 'member_phone_verifications_member_fk',
+      columns: [table.memberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    // One open check per member: starting another replaces it.
+    uniqueIndex('member_phone_verifications_one_pending')
+      .on(table.projectId, table.memberId)
+      .where(sql`${table.status} = 'pending'`),
+    check(
+      'member_phone_verifications_resolved_consistent',
+      sql`(${table.status} = 'pending') = (${table.resolvedAt} is null)`,
+    ),
+    index('member_phone_verifications_expires_idx').on(table.expiresAt),
+  ],
+)
+
+/** Append-only record of consent changes (a trigger rejects UPDATE and DELETE). Numbers appear only masked. */
+export const memberWhatsappConsents = pgTable(
+  'member_whatsapp_consents',
+  {
+    id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    memberId: uuid('member_id').notNull(),
+    event: contactEventEnum('event').notNull(),
+    consentVersion: text('consent_version'),
+    phoneMasked: text('phone_masked'),
+    actorType: actorTypeEnum('actor_type').notNull().default('member'),
+    actorAdminId: text('actor_admin_id').references(() => adminUsers.id),
+    reason: text('reason'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'member_whatsapp_consents_member_fk',
+      columns: [table.memberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    index('member_whatsapp_consents_member_idx').on(table.projectId, table.memberId, table.createdAt),
+  ],
+)
+
+/** Which kinds of message a Collabo allows. A member's own consent always overrides these. */
+export const projectNotificationSettings = pgTable('project_notification_settings', {
+  projectId: uuid('project_id')
+    .primaryKey()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  assignmentEnabled: boolean('assignment_enabled').notNull().default(true),
+  upcomingEnabled: boolean('upcoming_enabled').notNull().default(true),
+  overdueEnabled: boolean('overdue_enabled').notNull().default(true),
+  /** Off by default: tells the owner when a whole task is completed. */
+  completionEnabled: boolean('completion_enabled').notNull().default(false),
+  /** Rises on every change; each queued message records the version it was created under. */
+  configVersion: integer('config_version').notNull().default(1),
+  updatedByMemberId: uuid('updated_by_member_id'),
+  updatedByAdminId: text('updated_by_admin_id').references(() => adminUsers.id),
+  createdAt: createdAt(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/**
+ * The outbox: one row per message Collabo intends to send. It is written in the same transaction as
+ * the change that caused it, so a change and its message are committed together or not at all, and
+ * nothing here depends on the provider being up.
+ *
+ * `dedupe_key` is what prevents duplicates (task + recipient + kind + schedule revision/date, or
+ * the assignment itself). The exact request body is frozen in `payload_ciphertext` before the
+ * first attempt and never changes afterwards (a trigger enforces it), so a retry under the same
+ * provider idempotency key is byte-for-byte the same request. `task_id` deliberately has no foreign
+ * key: delivery records must outlive a deleted task.
+ */
+export const notificationJobs = pgTable(
+  'notification_jobs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    memberId: uuid('member_id').notNull(),
+    taskId: uuid('task_id'),
+    /** For a verification code: the challenge it belongs to. */
+    verificationId: uuid('verification_id'),
+    event: notificationEventEnum('event').notNull(),
+    /** The task's `schedule_revision` when this was created (0 when not about a task). */
+    scheduleRevision: integer('schedule_revision').notNull().default(0),
+    /** The Collabo-local calendar date a reminder is for. */
+    targetDate: date('target_date', { mode: 'string' }),
+    dedupeKey: text('dedupe_key').notNull().unique(),
+    /** `project_notification_settings.config_version` when it was created. */
+    settingsVersion: integer('settings_version').notNull().default(0),
+
+    status: jobStatusEnum('status').notNull().default('queued'),
+    providerStatus: providerStatusEnum('provider_status'),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(6),
+    /**
+     * True once any attempt could have put the message on the wire (an uncertain answer, or an
+     * acceptance). From then on the job can no longer simply be cancelled: it must be reconciled.
+     */
+    maybeSent: boolean('maybe_sent').notNull().default(false),
+    /** Not before this moment. */
+    dueAt: timestamp('due_at', { withTimezone: true }).notNull().defaultNow(),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    /** After this moment the message is no longer worth sending and is dropped unsent. */
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    leaseToken: uuid('lease_token'),
+    leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+
+    /** The exact request body, encrypted. Frozen at the first attempt. Purged after retention. */
+    payloadCiphertext: text('payload_ciphertext'),
+    payloadHash: text('payload_hash'),
+    payloadFrozenAt: timestamp('payload_frozen_at', { withTimezone: true }),
+    destinationMasked: text('destination_masked'),
+
+    providerMessageId: text('provider_message_id'),
+    providerRequestId: text('provider_request_id'),
+    providerFailureCode: text('provider_failure_code'),
+    lastErrorCode: text('last_error_code'),
+    cancellationReason: text('cancellation_reason'),
+
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    lastStatusCheckAt: timestamp('last_status_check_at', { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      name: 'notification_jobs_member_fk',
+      columns: [table.memberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    index('notification_jobs_claim_idx')
+      .on(table.nextAttemptAt)
+      .where(sql`${table.status} in ('queued', 'leased')`),
+    index('notification_jobs_task_idx').on(table.projectId, table.taskId),
+    index('notification_jobs_member_idx').on(table.projectId, table.memberId, table.status),
+    index('notification_jobs_status_idx').on(table.status, table.createdAt),
+    index('notification_jobs_provider_idx')
+      .on(table.lastStatusCheckAt)
+      .where(sql`${table.status} = 'submitted' and ${table.providerMessageId} is not null`),
+    check('notification_jobs_attempts_range', sql`${table.attempts} >= 0 and ${table.attempts} <= ${table.maxAttempts} + 3`),
+  ],
+)
+
+/** Every send attempt and status check, with what the provider answered (sanitised: never a body, key or full number). */
+export const notificationAttempts = pgTable(
+  'notification_attempts',
+  {
+    id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => notificationJobs.id),
+    /** 'send' or 'status_check'. */
+    kind: text('kind').notNull(),
+    attemptNumber: integer('attempt_number').notNull(),
+    httpStatus: integer('http_status'),
+    /** What Collabo decided: accepted, retry, rejected, paused, conflict, uncertain, ... */
+    outcome: text('outcome').notNull(),
+    providerStatus: providerStatusEnum('provider_status'),
+    errorCode: text('error_code'),
+    requestId: text('request_id'),
+    retryAfterSeconds: integer('retry_after_seconds'),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check('notification_attempts_kind', sql`${table.kind} in ('send', 'status_check')`),
+    index('notification_attempts_job_idx').on(table.jobId, table.id),
+  ],
+)
+
+/**
+ * The platform-wide switches and what the provider last told us (a single row). `paused_at` is the
+ * administrators' kill switch for ALL outbound WhatsApp. `provider_health` is set automatically
+ * from provider answers (a rejected key, an expired plan, a disconnected channel, no allowance
+ * left) and holds sending until an administrator resumes it.
+ */
+export const notificationPlatform = pgTable(
+  'notification_platform',
+  {
+    id: integer('id').primaryKey().default(1),
+    pausedAt: timestamp('paused_at', { withTimezone: true }),
+    pausedReason: text('paused_reason'),
+    pausedByAdminId: text('paused_by_admin_id').references(() => adminUsers.id),
+    providerHealth: providerHealthEnum('provider_health').notNull().default('ok'),
+    providerHealthSince: timestamp('provider_health_since', { withTimezone: true }),
+    lastErrorCode: text('last_error_code'),
+    lastRequestId: text('last_request_id'),
+    lastSuccessAt: timestamp('last_success_at', { withTimezone: true }),
+    lastDailyRunAt: timestamp('last_daily_run_at', { withTimezone: true }),
+    lastDailyRunSummary: jsonb('last_daily_run_summary'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [check('notification_platform_singleton', sql`${table.id} = 1`)],
 )
 
 export const projectsRelations = relations(projects, ({ many }) => ({

@@ -6,6 +6,7 @@ import { actorRef, type Scope } from '../actors.js'
 import type { Database } from '../db/client.js'
 import { taskAssignees } from '../db/schema.js'
 import { ApiError } from '../errors.js'
+import { cancelQueued, dispatchIfQueued } from '../notifications/outbox.js'
 import { recordActivity, type ActivityEvent } from './activity.js'
 import { loadTask } from './dto.js'
 import {
@@ -112,6 +113,14 @@ export async function setAssigneeStatus(
         })
         .where(and(eq(taskAssignees.id, row.id), eq(taskAssignees.version, row.version)))
 
+      // Someone who has finished their own part no longer needs reminding (if they reopen it, the daily job queues them again).
+      if (input.status === 'completed' && task.assignmentMode === 'all') {
+        await cancelQueued(
+          tx,
+          { projectId: scope.projectId, taskId, memberIds: [memberId], events: ['upcoming', 'overdue'] },
+          'part_completed',
+        )
+      }
       events.push({
         action: 'assignee_status_changed',
         subject: { memberId, name: (await memberNames(tx, scope.projectId, [memberId])).get(memberId) ?? '' },
@@ -154,6 +163,7 @@ export async function setAssigneeStatus(
     await saveTask(tx, scope, task, set)
     await recordActivity(tx, scope, taskId, events)
   })
+  await dispatchIfQueued(db, scope.projectId)
   return loadTask(db, scope.projectId, scope.actor.type, taskId)
 }
 

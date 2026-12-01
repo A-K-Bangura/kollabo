@@ -4,6 +4,7 @@ import type { Scope } from '../actors.js'
 import type { Database } from '../db/client.js'
 import { members, projects, taskAssignees, tasks } from '../db/schema.js'
 import { ApiError } from '../errors.js'
+import { cancelQueued, dispatchIfQueued } from '../notifications/outbox.js'
 import { recordActivity } from '../tasks/activity.js'
 import { applyAssignmentChange } from '../tasks/assignment.js'
 import { activeAssignees, lockTask, saveTask } from '../tasks/internal.js'
@@ -256,7 +257,10 @@ export async function deactivateMember(
       .update(members)
       .set({ isActive: false, deactivatedAt: sql`now()`, updatedAt: sql`now()` })
       .where(and(eq(members.id, memberId), eq(members.projectId, scope.projectId)))
+    // A person who has left is sent nothing further.
+    await cancelQueued(tx, { projectId: scope.projectId, memberIds: [memberId] }, 'member_inactive')
   })
+  await dispatchIfQueued(db, scope.projectId)
 }
 
 /** The tasks (of these) that have exactly one active assignee. */

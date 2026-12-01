@@ -10,6 +10,7 @@ import { actorRef, type Scope } from '../actors.js'
 import type { Database } from '../db/client.js'
 import { taskAssignees } from '../db/schema.js'
 import { ApiError } from '../errors.js'
+import { cancelQueued, enqueueAssignments } from '../notifications/outbox.js'
 import type { ActivityEvent } from './activity.js'
 import {
   asDated,
@@ -98,20 +99,34 @@ export async function applyAssignmentChange(
 
   const ref = actorRef(scope.actor)
   if (toAdd.length > 0) {
-    await db.insert(taskAssignees).values(
-      toAdd.map((memberId, index) => ({
-        projectId: scope.projectId,
-        taskId: task.id,
-        memberId,
-        assignedAt: assignedAtFor(index),
-        assignedByMemberId: ref.memberId,
-        assignedByAdminId: ref.adminId,
-        updatedByMemberId: ref.memberId,
-        updatedByAdminId: ref.adminId,
-      })),
-    )
+    const added = await db
+      .insert(taskAssignees)
+      .values(
+        toAdd.map((memberId, index) => ({
+          projectId: scope.projectId,
+          taskId: task.id,
+          memberId,
+          assignedAt: assignedAtFor(index),
+          assignedByMemberId: ref.memberId,
+          assignedByAdminId: ref.adminId,
+          updatedByMemberId: ref.memberId,
+          updatedByAdminId: ref.adminId,
+        })),
+      )
+      .returning({ id: taskAssignees.id, memberId: taskAssignees.memberId })
+    // Only the people newly added are told: nobody already on the task hears about unrelated edits.
+    await enqueueAssignments(db, {
+      projectId: scope.projectId,
+      taskId: task.id,
+      targets: added.map((entry) => ({ memberId: entry.memberId, assigneeRowId: entry.id })),
+    })
   }
   if (toRemove.length > 0) {
+    await cancelQueued(
+      db,
+      { projectId: scope.projectId, taskId: task.id, memberIds: toRemove.map((row) => row.memberId), events: ['assignment', 'upcoming', 'overdue'] },
+      'unassigned',
+    )
     await db
       .update(taskAssignees)
       .set({ removedAt: sql`now()`, updatedAt: sql`now()` })

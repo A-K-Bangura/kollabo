@@ -6,6 +6,7 @@ import { actorRef, type Actor, type Scope } from '../actors.js'
 import type { Database } from '../db/client.js'
 import { members, taskAssignees, tasks } from '../db/schema.js'
 import { ApiError } from '../errors.js'
+import { cancelQueued, enqueueCompletion } from '../notifications/outbox.js'
 
 export type TaskRow = typeof tasks.$inferSelect
 export type AssigneeRow = typeof taskAssignees.$inferSelect
@@ -104,11 +105,17 @@ export async function saveTask(
   mirrorFirstAssignee?: string | null,
 ): Promise<TaskRow> {
   const ref = actorRef(scope.actor)
+  // A new deadline, or a finished task being reopened, starts a new "cycle" for reminders.
+  const dueChanged = typeof set.dueDate !== 'undefined' && set.dueDate !== task.dueDate
+  const reopened = task.status === 'completed' && set.status !== undefined && set.status !== 'completed'
+  const nowCompleted = set.status === 'completed' && task.status !== 'completed'
+
   const [row] = await db
     .update(tasks)
     .set({
       ...set,
       ...(mirrorFirstAssignee !== undefined ? { assignedToMemberId: mirrorFirstAssignee } : {}),
+      ...(dueChanged || reopened ? { scheduleRevision: sql`${tasks.scheduleRevision} + 1` } : {}),
       version: sql`${tasks.version} + 1`,
       updatedAt: sql`now()`,
       updatedByMemberId: ref.memberId,
@@ -119,6 +126,27 @@ export async function saveTask(
     )
     .returning()
   if (!row) throw new ApiError('TASK_CONFLICT')
+
+  // Messages queued for the old cycle no longer apply. (Anything that may already have been sent is
+  // left for the dispatcher to reconcile; only unsent messages are cancelled.)
+  if (dueChanged || reopened) {
+    await cancelQueued(
+      db,
+      { projectId: task.projectId, taskId: task.id, events: ['upcoming', 'overdue'], scheduleRevisionBelow: row.scheduleRevision },
+      'task_rescheduled',
+    )
+  }
+  if (reopened) {
+    await cancelQueued(db, { projectId: task.projectId, taskId: task.id, events: ['completion'] }, 'task_reopened')
+  }
+  if (nowCompleted) {
+    await cancelQueued(
+      db,
+      { projectId: task.projectId, taskId: task.id, events: ['assignment', 'upcoming', 'overdue'] },
+      'task_completed',
+    )
+    await enqueueCompletion(db, { projectId: task.projectId, taskId: task.id, scheduleRevision: row.scheduleRevision })
+  }
   return row
 }
 

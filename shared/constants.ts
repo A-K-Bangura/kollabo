@@ -53,6 +53,43 @@ export const OWNERSHIP_EVENTS = [
 /** What a fresh owner proof can be used for. A proof is valid for exactly one of these. */
 export const OWNER_ACTIONS = ['transfer.start', 'transfer.cancel', 'settings.update', 'pin.change'] as const
 
+/** Why a message exists. `verification_otp` is a phone check, not a task notification. */
+export const NOTIFICATION_EVENTS = ['assignment', 'upcoming', 'overdue', 'completion', 'verification_otp'] as const
+/**
+ * Where a message stands on OUR side (the outbox), separate from what the provider says.
+ *  queued     waiting to be sent (or retried)
+ *  leased     claimed by one worker right now
+ *  submitted  the provider took it (see provider_status for what happened next)
+ *  uncertain  sending may or may not have happened and cannot be resolved automatically
+ *  failed     will not be sent (a definite rejection, or retries ran out)
+ *  cancelled  no longer wanted (task changed, opt-out, pause...) and never sent
+ */
+export const JOB_STATUSES = ['queued', 'leased', 'submitted', 'uncertain', 'failed', 'cancelled'] as const
+/** What the provider reports about a message it accepted. `accepted` is NOT `delivered`. */
+export const PROVIDER_STATUSES = ['processing', 'accepted', 'delivered', 'read', 'failed', 'unknown'] as const
+export const VERIFICATION_PURPOSES = ['enroll', 'authorise_change', 'reenable', 'remove'] as const
+export const VERIFICATION_STATUSES = ['pending', 'verified', 'expired', 'cancelled'] as const
+export const CONTACT_EVENTS = [
+  'verified_consented',
+  'number_changed',
+  'opted_out',
+  'opted_in_again',
+  'removed',
+  'admin_cleared',
+] as const
+/** What the last provider response says about being able to send at all. Anything but `ok` pauses sending. */
+export const PROVIDER_HEALTH = [
+  'ok',
+  'auth_failed',
+  'plan_expired',
+  'channel_disconnected',
+  'quota_exhausted',
+  'misconfigured',
+] as const
+
+/** The categories an owner (or administrator) can switch on or off for a Collabo. */
+export const NOTIFICATION_CATEGORIES = ['assignment', 'upcoming', 'overdue', 'completion'] as const
+
 /** Where reminder dates are calculated until a Collabo says otherwise. */
 export const DEFAULT_TIMEZONE = 'Africa/Freetown'
 
@@ -92,6 +129,14 @@ export type SetupGrantPurpose = (typeof SETUP_GRANT_PURPOSES)[number]
 export type SetupGrantStatus = (typeof SETUP_GRANT_STATUSES)[number]
 export type OwnershipEvent = (typeof OWNERSHIP_EVENTS)[number]
 export type OwnerAction = (typeof OWNER_ACTIONS)[number]
+export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number]
+export type JobStatus = (typeof JOB_STATUSES)[number]
+export type ProviderStatus = (typeof PROVIDER_STATUSES)[number]
+export type VerificationPurpose = (typeof VERIFICATION_PURPOSES)[number]
+export type VerificationStatus = (typeof VERIFICATION_STATUSES)[number]
+export type ContactEvent = (typeof CONTACT_EVENTS)[number]
+export type ProviderHealth = (typeof PROVIDER_HEALTH)[number]
+export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number]
 
 export const STATUS_LABELS: Record<TaskStatus, string> = {
   todo: 'To Do',

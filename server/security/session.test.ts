@@ -21,8 +21,15 @@ const B = '11111111-1111-4111-8111-111111111111'
 const C = '22222222-2222-4222-8222-222222222222'
 const DAY_MS = 24 * 60 * 60 * 1000
 
-function flipLastCharacter(value: string): string {
-  return value.slice(0, -1) + (value.endsWith('A') ? 'B' : 'A')
+/**
+ * Changes the signature so it decodes to DIFFERENT bytes. (The last base64url character of a 32-byte
+ * signature carries only four significant bits, so replacing it can leave the decoded bytes
+ * unchanged about one time in sixteen: tamper with the first character of the signature instead.)
+ */
+function tamperWithSignature(token: string): string {
+  const dot = token.lastIndexOf('.')
+  const first = token.charAt(dot + 1)
+  return `${token.slice(0, dot + 1)}${first === 'A' ? 'B' : 'A'}${token.slice(dot + 2)}`
 }
 
 const sampleWallet = (): Wallet => withCollabo(withCollabo(emptyWallet(), A, 3), B, 1)
@@ -49,7 +56,7 @@ describe('session tokens', () => {
   })
 
   it('rejects a tampered signature', () => {
-    expect(verifyWallet(flipLastCharacter(signWallet(sampleWallet())))).toBeNull()
+    expect(verifyWallet(tamperWithSignature(signWallet(sampleWallet())))).toBeNull()
   })
 
   it('rejects a token signed with a different secret', () => {

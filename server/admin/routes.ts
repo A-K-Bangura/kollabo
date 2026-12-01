@@ -2,6 +2,22 @@ import { projectRoutes } from '../project-routes.js'
 import type { Route } from '../router-types.js'
 import { authRoutes } from './auth-routes.js'
 import {
+  adminSettingsHandler,
+  cancelJobHandler,
+  clearContactHandler,
+  dispatchNowHandler,
+  getJobHandler,
+  listJobsHandler,
+  notificationOverviewHandler,
+  pausePlatformHandler,
+  pauseProjectHandler,
+  projectContactsHandler,
+  resumePlatformHandler,
+  resumeProjectHandler,
+  retryJobHandler,
+  runDailyHandler,
+} from './notifications-handlers.js'
+import {
   assignOwnerHandler,
   cancelTransferAdminHandler,
   ownershipQueueHandler,
@@ -56,6 +72,21 @@ const ADMIN_ROUTES: Route[] = [
   { method: 'POST', path: '/api/admin/projects/:projectId/ownership/setup-grant', handler: setupGrantHandler },
   { method: 'POST', path: '/api/admin/projects/:projectId/ownership/reset-secret', handler: resetOwnerSecretHandler },
   { method: 'POST', path: '/api/admin/projects/:projectId/ownership/cancel-transfer', handler: cancelTransferAdminHandler },
+
+  { method: 'GET', path: '/api/admin/notifications', handler: notificationOverviewHandler },
+  { method: 'GET', path: '/api/admin/notifications/jobs', handler: listJobsHandler },
+  { method: 'GET', path: '/api/admin/notifications/jobs/:id', handler: getJobHandler },
+  { method: 'POST', path: '/api/admin/notifications/jobs/:id/retry', handler: retryJobHandler },
+  { method: 'POST', path: '/api/admin/notifications/jobs/:id/cancel', handler: cancelJobHandler },
+  { method: 'POST', path: '/api/admin/notifications/pause', handler: pausePlatformHandler },
+  { method: 'POST', path: '/api/admin/notifications/resume', handler: resumePlatformHandler },
+  { method: 'POST', path: '/api/admin/notifications/run-daily', handler: runDailyHandler },
+  { method: 'POST', path: '/api/admin/notifications/dispatch', handler: dispatchNowHandler },
+  { method: 'GET', path: '/api/admin/projects/:projectId/contacts', handler: projectContactsHandler },
+  { method: 'POST', path: '/api/admin/projects/:projectId/members/:memberId/whatsapp/clear', handler: clearContactHandler },
+  { method: 'PATCH', path: '/api/admin/projects/:projectId/notification-settings', handler: adminSettingsHandler },
+  { method: 'POST', path: '/api/admin/projects/:projectId/notifications/pause', handler: pauseProjectHandler },
+  { method: 'POST', path: '/api/admin/projects/:projectId/notifications/resume', handler: resumeProjectHandler },
 
   { method: 'GET', path: '/api/admin/audit', handler: auditLogHandler },
 

@@ -40,6 +40,13 @@ export const API_ERROR_MESSAGES = {
   TRANSFER_NOT_FOUND: 'That ownership transfer could not be found.',
   TRANSFER_INVALID: "That transfer code isn't valid, or the transfer has expired.",
   SETUP_SECRET_INVALID: "That setup code isn't valid, or it has expired.",
+  NOTIFICATIONS_UNAVAILABLE:
+    "WhatsApp messages aren't switched on for this Collabo service right now. Nothing was sent.",
+  CODE_INVALID: "That code isn't right, or it has expired. Ask for a new one.",
+  CODE_REQUIRED: 'Ask for a code first.',
+  CONTACT_NOT_FOUND: "There's no WhatsApp number saved for you yet.",
+  CONSENT_REQUIRED: 'Please tick the box to agree before turning messages on.',
+  INTERNAL_AUTH_REQUIRED: 'This endpoint is for scheduled jobs only.',
   TASK_NOT_FOUND: 'That task could not be found. It may have been deleted.',
   TASK_CONFLICT: 'This task has changed since you last refreshed. Refresh it before editing.',
   ADMIN_REQUIRED: 'Sign in as a platform administrator to continue.',
