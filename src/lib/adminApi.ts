@@ -1,5 +1,13 @@
 import type {
   AdminAccountDto,
+  AdminContactDto,
+  AdminJobDetailDto,
+  AdminJobDto,
+  AdminNotificationOverviewDto,
+  AdminOwnershipDto,
+  AdminOwnershipQueueItemDto,
+  AdminSetupGrantResponse,
+  NotificationSettingsDto,
   AdminAuditEntryDto,
   AdminOverviewDto,
   AdminProfileDto,
@@ -107,4 +115,51 @@ export const adminApi = {
     request<{ admin: AdminAccountDto }>('POST', `/api/admin/admins/${id}/reactivate`, {
       body: reason ? { reason } : {},
     }).then((r) => r.admin),
+
+  /* Ownership: the resolution queue, and one Collabo's owner. Every change needs a reason and is audited. */
+  ownershipQueue: (query: { state?: string; page?: number; limit?: number } = {}) =>
+    request<Paged<AdminOwnershipQueueItemDto>>('GET', '/api/admin/ownership/queue', { query: { ...query } }),
+  ownership: (projectId: string) =>
+    request<{ ownership: AdminOwnershipDto }>('GET', `${projectPath(projectId)}/ownership`).then((r) => r.ownership),
+  /** The setup code is in this response only. */
+  assignOwner: (projectId: string, memberId: string, reason: string) =>
+    request<AdminSetupGrantResponse>('POST', `${projectPath(projectId)}/ownership/assign`, { body: { memberId, reason } }),
+  issueSetupCode: (projectId: string, reason: string) =>
+    request<AdminSetupGrantResponse>('POST', `${projectPath(projectId)}/ownership/setup-grant`, { body: { reason } }),
+  resetOwnerSecret: (projectId: string, reason: string) =>
+    request<AdminSetupGrantResponse>('POST', `${projectPath(projectId)}/ownership/reset-secret`, { body: { reason } }),
+  cancelOwnershipTransfer: (projectId: string, reason: string) =>
+    request<void>('POST', `${projectPath(projectId)}/ownership/cancel-transfer`, { body: { reason } }),
+
+  /* Messaging */
+  notifications: () =>
+    request<{ overview: AdminNotificationOverviewDto }>('GET', '/api/admin/notifications').then((r) => r.overview),
+  jobs: (query: { status?: string; event?: string; projectId?: string; page?: number; limit?: number } = {}) =>
+    request<Paged<AdminJobDto>>('GET', '/api/admin/notifications/jobs', { query: { ...query } }),
+  job: (id: string) =>
+    request<{ job: AdminJobDetailDto }>('GET', `/api/admin/notifications/jobs/${id}`).then((r) => r.job),
+  retryJob: (id: string, reason: string) =>
+    request<{ job: AdminJobDetailDto }>('POST', `/api/admin/notifications/jobs/${id}/retry`, { body: { reason } }),
+  cancelJob: (id: string, reason: string) =>
+    request<{ job: AdminJobDetailDto }>('POST', `/api/admin/notifications/jobs/${id}/cancel`, { body: { reason } }),
+  pauseMessaging: (reason: string) =>
+    request<{ overview: AdminNotificationOverviewDto }>('POST', '/api/admin/notifications/pause', { body: { reason } }),
+  resumeMessaging: (reason?: string) =>
+    request<{ overview: AdminNotificationOverviewDto }>('POST', '/api/admin/notifications/resume', { body: reason ? { reason } : {} }),
+  runDaily: (reason: string) =>
+    request<{ daily: Record<string, unknown> }>('POST', '/api/admin/notifications/run-daily', { body: { reason } }),
+  dispatchNow: (reason: string) =>
+    request<Record<string, unknown>>('POST', '/api/admin/notifications/dispatch', { body: { reason } }),
+  projectContacts: (projectId: string) =>
+    request<{ contacts: AdminContactDto[]; timezone: string; paused: boolean }>('GET', `${projectPath(projectId)}/contacts`),
+  setTimezone: (projectId: string, timezone: string, reason: string) =>
+    request<{ timezone: string }>('PUT', `${projectPath(projectId)}/timezone`, { body: { timezone, reason } }),
+  clearContact: (projectId: string, memberId: string, reason: string) =>
+    request<void>('POST', `${projectPath(projectId)}/members/${memberId}/whatsapp/clear`, { body: { reason } }),
+  updateProjectNotifications: (projectId: string, patch: Partial<Record<'assignment' | 'upcoming' | 'overdue' | 'completion', boolean>>, reason: string) =>
+    request<{ settings: NotificationSettingsDto }>('PATCH', `${projectPath(projectId)}/notification-settings`, { body: { ...patch, reason } }).then((r) => r.settings),
+  pauseProjectMessaging: (projectId: string, reason: string) =>
+    request<void>('POST', `${projectPath(projectId)}/notifications/pause`, { body: { reason } }),
+  resumeProjectMessaging: (projectId: string) =>
+    request<void>('POST', `${projectPath(projectId)}/notifications/resume`, { body: {} }),
 }

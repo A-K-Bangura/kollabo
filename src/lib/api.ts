@@ -1,4 +1,4 @@
-import { MEMBER_HEADER } from '@shared/constants'
+import { MEMBER_HEADER, OWNER_PROOF_HEADER, type OwnerAction } from '@shared/constants'
 import { API_ERROR_MESSAGES, type ApiErrorBody, type ApiErrorCode } from '@shared/errors'
 import type {
   CreateProjectInput,
@@ -14,8 +14,14 @@ import type {
   CreateProjectResponse,
   MemberDto,
   NoteRevisionDto,
+  NotificationSettingsDto,
+  OwnerProofResponse,
+  OwnershipDto,
   ProjectDto,
+  StartTransferResponse,
+  StartVerificationResponse,
   TaskDto,
+  WhatsappStatusDto,
 } from '@shared/types'
 
 export class ApiClientError extends Error {
@@ -81,6 +87,8 @@ export interface RequestOptions {
   /** The member the change is attributed to. */
   actorId?: string | undefined
   query?: Record<string, string | number | undefined>
+  /** Extra headers (an owner proof). */
+  headers?: Record<string, string>
 }
 
 export async function request<T>(
@@ -91,6 +99,7 @@ export async function request<T>(
   const headers: Record<string, string> = { accept: 'application/json' }
   if (options.body !== undefined) headers['content-type'] = 'application/json'
   if (options.actorId) headers[MEMBER_HEADER] = options.actorId
+  Object.assign(headers, options.headers)
 
   const search = new URLSearchParams()
   for (const [key, value] of Object.entries(options.query ?? {})) {
@@ -254,4 +263,62 @@ export const api = {
     request<{ accessCode: string }>('POST', '/api/project/regenerate-code').then(
       (result) => result.accessCode,
     ),
+}
+
+/** Owner-only actions. Each sensitive one needs a proof from `verify`, for that one action, used once. */
+export const ownerApi = {
+  get: () => request<{ ownership: OwnershipDto }>('GET', '/api/owner').then((r) => r.ownership),
+
+  /** Present the PIN or passphrase; get back a short-lived proof for ONE action. */
+  verify: (actorId: string, action: OwnerAction, secret: string) =>
+    request<OwnerProofResponse>('POST', '/api/owner/verify', { body: { action, secret }, actorId }),
+
+  completeSetup: (actorId: string, setupSecret: string, ownerSecret: string) =>
+    request<{ ownership: OwnershipDto }>('POST', '/api/owner/setup', { body: { setupSecret, ownerSecret }, actorId }).then((r) => r.ownership),
+
+  changeSecret: (actorId: string, proof: string, newOwnerSecret: string) =>
+    request<void>('PUT', '/api/owner/secret', { body: { newOwnerSecret }, actorId, headers: { [OWNER_PROOF_HEADER]: proof } }),
+
+  startTransfer: (actorId: string, proof: string, recipientMemberId: string) =>
+    request<StartTransferResponse>('POST', '/api/owner/transfers', {
+      body: { recipientMemberId },
+      actorId,
+      headers: { [OWNER_PROOF_HEADER]: proof },
+    }),
+
+  cancelTransfer: (actorId: string, proof: string, transferId: string) =>
+    request<void>('DELETE', `/api/owner/transfers/${transferId}`, { actorId, headers: { [OWNER_PROOF_HEADER]: proof } }),
+
+  acceptTransfer: (actorId: string, transferId: string, transferSecret: string, newOwnerSecret: string) =>
+    request<{ ownership: OwnershipDto }>('POST', `/api/owner/transfers/${transferId}/accept`, {
+      body: { transferSecret, newOwnerSecret },
+      actorId,
+    }).then((r) => r.ownership),
+}
+
+/** A member's own WhatsApp number. The number is never returned, only a masked form. */
+export const whatsappApi = {
+  get: (actorId: string) =>
+    request<{ whatsapp: WhatsappStatusDto }>('GET', '/api/me/whatsapp', { actorId }).then((r) => r.whatsapp),
+  start: (actorId: string, phone: string) =>
+    request<{ verification: StartVerificationResponse }>('POST', '/api/me/whatsapp/start-verification', { body: { phone }, actorId }).then((r) => r.verification),
+  verify: (actorId: string, code: string, consent: boolean) =>
+    request<{ whatsapp: WhatsappStatusDto }>('POST', '/api/me/whatsapp/verify', { body: { code, consent }, actorId }).then((r) => r.whatsapp),
+  resend: (actorId: string) =>
+    request<{ verification: StartVerificationResponse }>('POST', '/api/me/whatsapp/resend', { body: {}, actorId }).then((r) => r.verification),
+  startRemoval: (actorId: string) =>
+    request<{ verification: StartVerificationResponse }>('POST', '/api/me/whatsapp/start-removal', { body: {}, actorId }).then((r) => r.verification),
+  optOut: (actorId: string) =>
+    request<{ whatsapp: WhatsappStatusDto }>('POST', '/api/me/whatsapp/opt-out', { body: {}, actorId }).then((r) => r.whatsapp),
+}
+
+export const notificationSettingsApi = {
+  get: () =>
+    request<{ settings: NotificationSettingsDto; paused: boolean }>('GET', '/api/project/notification-settings'),
+  update: (actorId: string, proof: string, patch: Partial<Record<'assignment' | 'upcoming' | 'overdue' | 'completion', boolean>>) =>
+    request<{ settings: NotificationSettingsDto }>('PATCH', '/api/project/notification-settings', {
+      body: patch,
+      actorId,
+      headers: { [OWNER_PROOF_HEADER]: proof },
+    }).then((r) => r.settings),
 }

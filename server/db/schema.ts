@@ -1,5 +1,6 @@
 import { relations, sql } from 'drizzle-orm'
 import {
+  type AnyPgColumn,
   boolean,
   check,
   date,
@@ -19,11 +20,36 @@ import {
   ACTIVITY_ACTIONS,
   ACTOR_TYPES,
   ASSIGNMENT_MODES,
+  CONTACT_EVENTS,
+  DEFAULT_TIMEZONE,
+  JOB_STATUSES,
+  NOTIFICATION_EVENTS,
+  OWNERSHIP_EVENTS,
+  OWNERSHIP_STATES,
   PROJECT_STATUSES,
+  PROVIDER_HEALTH,
+  PROVIDER_STATUSES,
+  SETUP_GRANT_PURPOSES,
+  SETUP_GRANT_STATUSES,
   TASK_PRIORITIES,
   TASK_STATUSES,
+  TRANSFER_STATUSES,
+  VERIFICATION_PURPOSES,
+  VERIFICATION_STATUSES,
 } from '../../shared/constants.js'
 
+export const notificationEventEnum = pgEnum('notification_event', NOTIFICATION_EVENTS)
+export const jobStatusEnum = pgEnum('notification_job_status', JOB_STATUSES)
+export const providerStatusEnum = pgEnum('provider_message_status', PROVIDER_STATUSES)
+export const verificationPurposeEnum = pgEnum('verification_purpose', VERIFICATION_PURPOSES)
+export const verificationStatusEnum = pgEnum('verification_status', VERIFICATION_STATUSES)
+export const contactEventEnum = pgEnum('contact_event', CONTACT_EVENTS)
+export const providerHealthEnum = pgEnum('provider_health', PROVIDER_HEALTH)
+export const ownershipStateEnum = pgEnum('ownership_state', OWNERSHIP_STATES)
+export const transferStatusEnum = pgEnum('transfer_status', TRANSFER_STATUSES)
+export const setupGrantPurposeEnum = pgEnum('setup_grant_purpose', SETUP_GRANT_PURPOSES)
+export const setupGrantStatusEnum = pgEnum('setup_grant_status', SETUP_GRANT_STATUSES)
+export const ownershipEventEnum = pgEnum('ownership_event', OWNERSHIP_EVENTS)
 export const taskStatusEnum = pgEnum('task_status', TASK_STATUSES)
 export const taskPriorityEnum = pgEnum('task_priority', TASK_PRIORITIES)
 export const activityActionEnum = pgEnum('activity_action', ACTIVITY_ACTIONS)
@@ -169,8 +195,34 @@ export const projects = pgTable(
     /** Informational only. Nothing in Collabo enforces plans or billing. */
     planKey: text('plan_key').notNull().default('free'),
     billingStatus: text('billing_status'),
+
+    /**
+     * The one current owner (V3): an active member of this very project, enforced by the
+     * composite foreign key below. Null only while `ownership_state` is 'unresolved', which is
+     * the temporary state of a legacy Collabo waiting for an administrator.
+     */
+    ownerMemberId: uuid('owner_member_id'),
+    /** Defaults to 'unresolved' so a Collabo created by older code lands in the admin queue, not in limbo. */
+    ownershipState: ownershipStateEnum('ownership_state').notNull().default('unresolved'),
+    /** Rises whenever owner credentials change hands or are reset, which ends every outstanding owner proof. */
+    ownerCredentialVersion: integer('owner_credential_version').notNull().default(1),
+    /** IANA zone used to decide which calendar day it is for reminders. */
+    timezone: text('timezone').notNull().default(DEFAULT_TIMEZONE),
+    /** When set, nothing is sent for this Collabo (an administrator's pause). */
+    notificationsPausedAt: timestamp('notifications_paused_at', { withTimezone: true }),
   },
-  (table) => [index('projects_status_idx').on(table.status)],
+  (table) => [
+    index('projects_status_idx').on(table.status),
+    foreignKey({
+      name: 'projects_owner_member_fk',
+      columns: [table.ownerMemberId, table.id],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    check(
+      'projects_ownership_consistent',
+      sql`(${table.ownershipState} = 'unresolved') = (${table.ownerMemberId} is null)`,
+    ),
+  ],
 )
 
 /**
@@ -183,7 +235,9 @@ export const members = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     projectId: uuid('project_id')
       .notNull()
-      .references(() => projects.id, { onDelete: 'cascade' }),
+      // Annotated because projects.owner_member_id points back here: without it TypeScript
+      // cannot infer the two tables' types from each other.
+      .references((): AnyPgColumn => projects.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     isActive: boolean('is_active').notNull().default(true),
     createdAt: createdAt(),
@@ -233,6 +287,12 @@ export const tasks = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     /** Increases on every change. Group-level edits must present the version they read. */
     version: integer('version').notNull().default(1),
+    /**
+     * Identifies one "cycle" of a task's deadline. It rises when the due date changes or a completed
+     * task is reopened, so a reminder may be sent again for a genuinely new cycle but never twice for
+     * the same one (it is part of every reminder's idempotency key).
+     */
+    scheduleRevision: integer('schedule_revision').notNull().default(1),
 
     // Completion of the *task* (all assignees, or the group in ANY mode).
     completedByMemberId: uuid('completed_by_member_id'),
@@ -496,6 +556,475 @@ export const rateLimits = pgTable('rate_limits', {
   attempts: integer('attempts').notNull().default(0),
   windowStart: timestamp('window_start', { withTimezone: true }).notNull().defaultNow(),
 })
+
+/* -------------------------------------------------------------------------- */
+/* Ownership (V3)                                                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The current owner's secret (an Argon2id hash; the secret itself is never stored, logged or
+ * recoverable). One row per Collabo, and it always belongs to the current owner: a transfer or an
+ * administrator's reset replaces it. Failed attempts and the progressive lockout live here so they
+ * hold across serverless instances.
+ */
+export const projectOwnerCredentials = pgTable(
+  'project_owner_credentials',
+  {
+    projectId: uuid('project_id')
+      .primaryKey()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    memberId: uuid('member_id').notNull(),
+    credentialHash: text('credential_hash').notNull(),
+    /** The project's `owner_credential_version` when this secret was set. */
+    setAtVersion: integer('set_at_version').notNull(),
+    failedAttempts: integer('failed_attempts').notNull().default(0),
+    /** How many lockouts in a row: each one lasts longer than the last. Reset by a correct secret. */
+    lockLevel: integer('lock_level').notNull().default(0),
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'owner_credentials_member_fk',
+      columns: [table.memberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+  ],
+)
+
+/**
+ * A single-use secret an administrator hands to someone, privately, so they can set (or reset) the
+ * owner secret for a Collabo whose owner has none. Only a keyed hash is stored. Created only by an
+ * authenticated administrator, always with a reason, and always audited.
+ */
+export const ownerSetupGrants = pgTable(
+  'owner_setup_grants',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    memberId: uuid('member_id').notNull(),
+    purpose: setupGrantPurposeEnum('purpose').notNull(),
+    status: setupGrantStatusEnum('status').notNull().default('pending'),
+    secretHash: text('secret_hash').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    issuedByAdminId: text('issued_by_admin_id')
+      .notNull()
+      .references(() => adminUsers.id),
+    reason: text('reason').notNull(),
+    createdAt: createdAt(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      name: 'owner_setup_grants_member_fk',
+      columns: [table.memberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    // Issuing a new grant revokes the previous one, so at most one is ever usable.
+    uniqueIndex('owner_setup_grants_one_pending')
+      .on(table.projectId)
+      .where(sql`${table.status} = 'pending'`),
+    check(
+      'owner_setup_grants_used_consistent',
+      sql`(${table.status} = 'used') = (${table.usedAt} is not null)`,
+    ),
+  ],
+)
+
+/**
+ * A pending, accepted, cancelled or expired hand-over of ownership. The old owner keeps ownership
+ * until acceptance. Names are copied so the record reads correctly after renames.
+ */
+export const ownershipTransfers = pgTable(
+  'ownership_transfers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    initiatorMemberId: uuid('initiator_member_id').notNull(),
+    recipientMemberId: uuid('recipient_member_id').notNull(),
+    initiatorName: text('initiator_name').notNull(),
+    recipientName: text('recipient_name').notNull(),
+    /** Keyed hash of the acceptance secret. The secret is shown once, to the initiating owner. */
+    secretHash: text('secret_hash').notNull(),
+    status: transferStatusEnum('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    /** The project's `owner_credential_version` when it was started: acceptance fails if it moved on. */
+    initiatingOwnerVersion: integer('initiating_owner_version').notNull(),
+    createdAt: createdAt(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    /** Who ended it when it was not accepted: the owner, or an administrator. */
+    resolvedByAdminId: text('resolved_by_admin_id').references(() => adminUsers.id),
+  },
+  (table) => [
+    foreignKey({
+      name: 'ownership_transfers_initiator_fk',
+      columns: [table.initiatorMemberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    foreignKey({
+      name: 'ownership_transfers_recipient_fk',
+      columns: [table.recipientMemberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    // Exactly one pending transfer per Collabo, enforced by the database.
+    uniqueIndex('ownership_transfers_one_pending')
+      .on(table.projectId)
+      .where(sql`${table.status} = 'pending'`),
+    check('ownership_transfers_not_self', sql`${table.initiatorMemberId} <> ${table.recipientMemberId}`),
+    check(
+      'ownership_transfers_resolved_consistent',
+      sql`(${table.status} = 'pending') = (${table.resolvedAt} is null)`,
+    ),
+    index('ownership_transfers_project_idx').on(table.projectId, table.createdAt),
+  ],
+)
+
+/**
+ * Immutable log of everything that happened to a Collabo's ownership (triggers reject UPDATE and
+ * DELETE). Member ids are kept as references and names as snapshots.
+ */
+export const ownershipHistory = pgTable(
+  'ownership_history',
+  {
+    id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    event: ownershipEventEnum('event').notNull(),
+    fromMemberId: uuid('from_member_id'),
+    toMemberId: uuid('to_member_id'),
+    fromName: text('from_name'),
+    toName: text('to_name'),
+    /** 'member' (an owner acting), 'admin', or 'system' (an automatic expiry or migration). */
+    actorType: text('actor_type').notNull(),
+    actorMemberId: uuid('actor_member_id'),
+    actorAdminId: text('actor_admin_id').references(() => adminUsers.id),
+    actorName: text('actor_name'),
+    reason: text('reason'),
+    transferId: uuid('transfer_id').references(() => ownershipTransfers.id),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'ownership_history_from_fk',
+      columns: [table.fromMemberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    foreignKey({
+      name: 'ownership_history_to_fk',
+      columns: [table.toMemberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    check('ownership_history_actor_type', sql`${table.actorType} in ('member', 'admin', 'system')`),
+    index('ownership_history_project_idx').on(table.projectId, table.createdAt),
+  ],
+)
+
+/**
+ * Remembers which owner proofs have been used, so each works exactly once. A row is only needed
+ * until its proof would have expired anyway; old rows are cleaned up as new ones are written.
+ */
+export const ownerProofUses = pgTable(
+  'owner_proof_uses',
+  {
+    nonce: text('nonce').primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('owner_proof_uses_expires_idx').on(table.expiresAt)],
+)
+
+/* -------------------------------------------------------------------------- */
+/* WhatsApp contacts and notifications (V3)                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A member's own WhatsApp number, per Collabo (there is no global person account). A row exists
+ * only for a number whose owner proved control of it with a code; until then there is only a
+ * challenge. The number is encrypted at rest and findable only through a keyed blind index; lists
+ * and APIs show a masked form. `opted_out_at` switches messages off without forgetting the
+ * verified number, so turning them back on needs a fresh code to that same number.
+ */
+export const memberWhatsappContacts = pgTable(
+  'member_whatsapp_contacts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    memberId: uuid('member_id').notNull(),
+    /** AES-256-GCM of the E.164 number (see security/contact-crypto.ts). */
+    phoneCiphertext: text('phone_ciphertext').notNull(),
+    /** Keyed HMAC of the number: lets the database enforce "one member per number" without decrypting. */
+    phoneHash: text('phone_hash').notNull(),
+    phoneMasked: text('phone_masked').notNull(),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }).notNull(),
+    /** What was agreed to, and when. The exact wording is kept so the record stays true if the text changes. */
+    consentVersion: text('consent_version').notNull(),
+    consentText: text('consent_text').notNull(),
+    consentedAt: timestamp('consented_at', { withTimezone: true }).notNull(),
+    optedOutAt: timestamp('opted_out_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'member_whatsapp_contacts_member_fk',
+      columns: [table.memberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    unique('member_whatsapp_contacts_member_unique').on(table.projectId, table.memberId),
+    // One person per number inside a Collabo: stops two names sharing (or one taking over) a number.
+    unique('member_whatsapp_contacts_phone_unique').on(table.projectId, table.phoneHash),
+  ],
+)
+
+/** One phone check (a code sent to a number). Codes are hashed, expire, and allow few guesses and resends. */
+export const memberPhoneVerifications = pgTable(
+  'member_phone_verifications',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    memberId: uuid('member_id').notNull(),
+    purpose: verificationPurposeEnum('purpose').notNull(),
+    status: verificationStatusEnum('status').notNull().default('pending'),
+    /** The number the code goes to (encrypted). */
+    phoneCiphertext: text('phone_ciphertext').notNull(),
+    phoneHash: text('phone_hash').notNull(),
+    phoneMasked: text('phone_masked').notNull(),
+    /**
+     * For `authorise_change`: the NEW number the member wants, to be checked once the number
+     * already on file has proved itself. Encrypted; null for every other purpose.
+     */
+    nextPhoneCiphertext: text('next_phone_ciphertext'),
+    nextPhoneHash: text('next_phone_hash'),
+    nextPhoneMasked: text('next_phone_masked'),
+    /** Keyed hash of the code, bound to this challenge's id and purpose. Never the code. */
+    codeHash: text('code_hash').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    /** Times a new code was sent for this challenge (the first send does not count). */
+    resends: integer('resends').notNull().default(0),
+    lastSentAt: timestamp('last_sent_at', { withTimezone: true }).notNull().defaultNow(),
+    /** False when the number belongs to someone else in this Collabo: nothing is sent, and the answer looks the same. */
+    deliverable: boolean('deliverable').notNull().default(true),
+    createdAt: createdAt(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      name: 'member_phone_verifications_member_fk',
+      columns: [table.memberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    // One open check per member: starting another replaces it.
+    uniqueIndex('member_phone_verifications_one_pending')
+      .on(table.projectId, table.memberId)
+      .where(sql`${table.status} = 'pending'`),
+    check(
+      'member_phone_verifications_resolved_consistent',
+      sql`(${table.status} = 'pending') = (${table.resolvedAt} is null)`,
+    ),
+    index('member_phone_verifications_expires_idx').on(table.expiresAt),
+  ],
+)
+
+/** Append-only record of consent changes (a trigger rejects UPDATE and DELETE). Numbers appear only masked. */
+export const memberWhatsappConsents = pgTable(
+  'member_whatsapp_consents',
+  {
+    id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    memberId: uuid('member_id').notNull(),
+    event: contactEventEnum('event').notNull(),
+    consentVersion: text('consent_version'),
+    phoneMasked: text('phone_masked'),
+    actorType: actorTypeEnum('actor_type').notNull().default('member'),
+    actorAdminId: text('actor_admin_id').references(() => adminUsers.id),
+    reason: text('reason'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'member_whatsapp_consents_member_fk',
+      columns: [table.memberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    index('member_whatsapp_consents_member_idx').on(table.projectId, table.memberId, table.createdAt),
+  ],
+)
+
+/** Which kinds of message a Collabo allows. A member's own consent always overrides these. */
+export const projectNotificationSettings = pgTable('project_notification_settings', {
+  projectId: uuid('project_id')
+    .primaryKey()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  assignmentEnabled: boolean('assignment_enabled').notNull().default(true),
+  upcomingEnabled: boolean('upcoming_enabled').notNull().default(true),
+  overdueEnabled: boolean('overdue_enabled').notNull().default(true),
+  /** Off by default: tells the owner when a whole task is completed. */
+  completionEnabled: boolean('completion_enabled').notNull().default(false),
+  /** Rises on every change; each queued message records the version it was created under. */
+  configVersion: integer('config_version').notNull().default(1),
+  updatedByMemberId: uuid('updated_by_member_id'),
+  updatedByAdminId: text('updated_by_admin_id').references(() => adminUsers.id),
+  createdAt: createdAt(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/**
+ * The outbox: one row per message Collabo intends to send. It is written in the same transaction as
+ * the change that caused it, so a change and its message are committed together or not at all, and
+ * nothing here depends on the provider being up.
+ *
+ * `dedupe_key` is what prevents duplicates (task + recipient + kind + schedule revision/date, or
+ * the assignment itself). The exact request body is frozen in `payload_ciphertext` before the
+ * first attempt and never changes afterwards (a trigger enforces it), so a retry under the same
+ * provider idempotency key is byte-for-byte the same request. `task_id` deliberately has no foreign
+ * key: delivery records must outlive a deleted task.
+ */
+export const notificationJobs = pgTable(
+  'notification_jobs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    memberId: uuid('member_id').notNull(),
+    taskId: uuid('task_id'),
+    /** For a verification code: the challenge it belongs to. */
+    verificationId: uuid('verification_id'),
+    event: notificationEventEnum('event').notNull(),
+    /** The task's `schedule_revision` when this was created (0 when not about a task). */
+    scheduleRevision: integer('schedule_revision').notNull().default(0),
+    /** The Collabo-local calendar date a reminder is for. */
+    targetDate: date('target_date', { mode: 'string' }),
+    dedupeKey: text('dedupe_key').notNull().unique(),
+    /** `project_notification_settings.config_version` when it was created. */
+    settingsVersion: integer('settings_version').notNull().default(0),
+
+    status: jobStatusEnum('status').notNull().default('queued'),
+    providerStatus: providerStatusEnum('provider_status'),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(6),
+    /**
+     * True once any attempt could have put the message on the wire (an uncertain answer, or an
+     * acceptance). From then on the job can no longer simply be cancelled: it must be reconciled.
+     */
+    maybeSent: boolean('maybe_sent').notNull().default(false),
+    /** Not before this moment. */
+    dueAt: timestamp('due_at', { withTimezone: true }).notNull().defaultNow(),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    /** After this moment the message is no longer worth sending and is dropped unsent. */
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    leaseToken: uuid('lease_token'),
+    leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+
+    /** The exact request body, encrypted. Frozen at the first attempt. Purged after retention. */
+    payloadCiphertext: text('payload_ciphertext'),
+    payloadHash: text('payload_hash'),
+    payloadFrozenAt: timestamp('payload_frozen_at', { withTimezone: true }),
+    destinationMasked: text('destination_masked'),
+
+    providerMessageId: text('provider_message_id'),
+    providerRequestId: text('provider_request_id'),
+    providerFailureCode: text('provider_failure_code'),
+    lastErrorCode: text('last_error_code'),
+    cancellationReason: text('cancellation_reason'),
+
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    lastStatusCheckAt: timestamp('last_status_check_at', { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      name: 'notification_jobs_member_fk',
+      columns: [table.memberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    index('notification_jobs_claim_idx')
+      .on(table.nextAttemptAt)
+      .where(sql`${table.status} in ('queued', 'leased')`),
+    index('notification_jobs_task_idx').on(table.projectId, table.taskId),
+    index('notification_jobs_member_idx').on(table.projectId, table.memberId, table.status),
+    index('notification_jobs_status_idx').on(table.status, table.createdAt),
+    index('notification_jobs_provider_idx')
+      .on(table.lastStatusCheckAt)
+      .where(sql`${table.status} = 'submitted' and ${table.providerMessageId} is not null`),
+    check('notification_jobs_attempts_range', sql`${table.attempts} >= 0 and ${table.attempts} <= ${table.maxAttempts} + 3`),
+  ],
+)
+
+/** Every send attempt and status check, with what the provider answered (sanitised: never a body, key or full number). */
+export const notificationAttempts = pgTable(
+  'notification_attempts',
+  {
+    id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => notificationJobs.id),
+    /** 'send' or 'status_check'. */
+    kind: text('kind').notNull(),
+    attemptNumber: integer('attempt_number').notNull(),
+    httpStatus: integer('http_status'),
+    /** What Collabo decided: accepted, retry, rejected, paused, conflict, uncertain, ... */
+    outcome: text('outcome').notNull(),
+    providerStatus: providerStatusEnum('provider_status'),
+    errorCode: text('error_code'),
+    requestId: text('request_id'),
+    retryAfterSeconds: integer('retry_after_seconds'),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check('notification_attempts_kind', sql`${table.kind} in ('send', 'status_check')`),
+    index('notification_attempts_job_idx').on(table.jobId, table.id),
+  ],
+)
+
+/**
+ * The platform-wide switches and what the provider last told us (a single row). `paused_at` is the
+ * administrators' kill switch for ALL outbound WhatsApp. `provider_health` is set automatically
+ * from provider answers (a rejected key, an expired plan, a disconnected channel, no allowance
+ * left) and holds sending until an administrator resumes it.
+ */
+export const notificationPlatform = pgTable(
+  'notification_platform',
+  {
+    id: integer('id').primaryKey().default(1),
+    pausedAt: timestamp('paused_at', { withTimezone: true }),
+    pausedReason: text('paused_reason'),
+    pausedByAdminId: text('paused_by_admin_id').references(() => adminUsers.id),
+    providerHealth: providerHealthEnum('provider_health').notNull().default('ok'),
+    providerHealthSince: timestamp('provider_health_since', { withTimezone: true }),
+    lastErrorCode: text('last_error_code'),
+    lastRequestId: text('last_request_id'),
+    lastSuccessAt: timestamp('last_success_at', { withTimezone: true }),
+    lastDailyRunAt: timestamp('last_daily_run_at', { withTimezone: true }),
+    lastDailyRunSummary: jsonb('last_daily_run_summary'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [check('notification_platform_singleton', sql`${table.id} = 1`)],
+)
 
 export const projectsRelations = relations(projects, ({ many }) => ({
   members: many(members),

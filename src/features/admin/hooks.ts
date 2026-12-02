@@ -11,6 +11,11 @@ export const adminKeys = {
   project: (id: string) => ['admin', 'project-summary', id] as const,
   audit: ['admin', 'audit'] as const,
   admins: ['admin', 'admins'] as const,
+  ownershipQueue: ['admin', 'ownership-queue'] as const,
+  ownership: (id: string) => ['admin', 'ownership', id] as const,
+  contacts: (id: string) => ['admin', 'contacts', id] as const,
+  notifications: ['admin', 'notifications'] as const,
+  jobs: ['admin', 'jobs'] as const,
 }
 
 /** Who is signed in as an administrator, or why not (401 not signed in, 403 setup unfinished). */

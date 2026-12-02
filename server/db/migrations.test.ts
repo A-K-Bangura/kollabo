@@ -203,6 +203,61 @@ describe('V1 -> V2 migration with existing data', () => {
     expect(find('Active administrators')).toMatchObject({ count: 0, severity: 'warning' })
   })
 
+  it('V3: gives an owner only to a Collabo whose creator is provable, and queues every other one', async () => {
+    const states = await rows(
+      'select id, owner_member_id, ownership_state, owner_credential_version, timezone from projects order by name',
+    )
+    // Alpha has three members: nothing proves which one created it. Beta has one: it can only be them.
+    expect(states).toEqual([
+      expect.objectContaining({ id: ids.p1, owner_member_id: null, ownership_state: 'unresolved' }),
+      expect.objectContaining({ id: ids.p2, owner_member_id: ids.dave, ownership_state: 'setup_required' }),
+    ])
+    expect(states.every((row) => row.timezone === 'Africa/Freetown' && row.owner_credential_version === 1)).toBe(true)
+  })
+
+  it('V3: never creates a credential or claims anything for a legacy owner (an administrator must authorise it)', async () => {
+    expect((await rows('select count(*)::int as n from project_owner_credentials'))[0]?.n).toBe(0)
+    expect((await rows('select count(*)::int as n from owner_setup_grants'))[0]?.n).toBe(0)
+    expect((await rows('select count(*)::int as n from ownership_transfers'))[0]?.n).toBe(0)
+  })
+
+  it('V3: records the legacy assignment in the immutable history, with a reason and no actor', async () => {
+    const history = await rows('select * from ownership_history order by id')
+    expect(history).toHaveLength(1)
+    expect(history[0]).toMatchObject({
+      project_id: ids.p2,
+      event: 'legacy_assigned',
+      to_member_id: ids.dave,
+      to_name: 'Dave',
+      actor_type: 'system',
+      actor_admin_id: null,
+    })
+    await expect(client.query("update ownership_history set reason = 'x'")).rejects.toThrow(/append-only/)
+    await expect(client.query('delete from ownership_history')).rejects.toThrow(/append-only/)
+  })
+
+  it('V3: leaves every V2 task, member and activity row untouched', async () => {
+    expect((await rows('select count(*)::int as n from tasks'))[0]?.n).toBe(6)
+    expect((await rows('select count(*)::int as n from members'))[0]?.n).toBe(4)
+    expect((await rows('select count(*)::int as n from task_activity'))[0]?.n).toBe(6)
+    expect((await rows('select distinct schedule_revision from tasks')).map((row) => row.schedule_revision)).toEqual([1])
+  })
+
+  it('V3: a Collabo that older code creates later lands in the admin queue instead of being ownerless and invisible', async () => {
+    await client.exec(`insert into projects (id, name, access_code_hash) values ('33333333-3333-4333-8333-333333333333', 'Gamma', 'hash-gamma')`)
+    const [row] = await rows("select ownership_state, owner_member_id from projects where name = 'Gamma'")
+    expect(row).toMatchObject({ ownership_state: 'unresolved', owner_member_id: null })
+  })
+
+  it('V3: the database refuses an inconsistent ownership state', async () => {
+    await expect(
+      client.query("update projects set ownership_state = 'established' where name = 'Gamma'"),
+    ).rejects.toThrow()
+    await expect(
+      client.query(`update projects set owner_member_id = '${ids.alice}' where name = 'Gamma'`),
+    ).rejects.toThrow() // Alice belongs to Alpha, not Gamma
+  })
+
   it('still accepts V1-shaped writes, so an application rollback keeps working', async () => {
     // What V1 code did: insert a task with a member author and complete it with member columns.
     await client.exec(`

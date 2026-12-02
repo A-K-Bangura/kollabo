@@ -1,4 +1,4 @@
-import { FolderKanban, LayoutDashboard, LogOut, ScrollText, ShieldCheck, type LucideIcon } from 'lucide-react'
+import { Crown, FolderKanban, LayoutDashboard, LogOut, MessageCircle, ScrollText, ShieldCheck, type LucideIcon } from 'lucide-react'
 import { NavLink, Navigate, Outlet } from 'react-router'
 import { Avatar } from '@/components/ui/Avatar'
 import { Button } from '@/components/ui/Button'
@@ -11,6 +11,8 @@ import { isSetupComplete, useAdminQuery, useSignOut } from './hooks'
 const NAV: { to: string; label: string; icon: LucideIcon; end?: boolean }[] = [
   { to: '/admin', label: 'Overview', icon: LayoutDashboard, end: true },
   { to: '/admin/projects', label: 'Projects', icon: FolderKanban },
+  { to: '/admin/ownership', label: 'Ownership', icon: Crown },
+  { to: '/admin/messages', label: 'Messages', icon: MessageCircle },
   { to: '/admin/audit', label: 'Audit log', icon: ScrollText },
   { to: '/admin/admins', label: 'Admins', icon: ShieldCheck },
 ]

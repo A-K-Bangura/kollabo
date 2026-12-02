@@ -6,6 +6,7 @@ import { actorRef, type ReadScope, type Scope } from '../actors.js'
 import type { Database } from '../db/client.js'
 import { taskAssignees, tasks } from '../db/schema.js'
 import { ApiError } from '../errors.js'
+import { cancelQueued, dispatchIfQueued, enqueueAssignments } from '../notifications/outbox.js'
 import { recordActivity, type ActivityEvent } from './activity.js'
 import { applyAssignmentChange } from './assignment.js'
 import { loadTask, loadTasks } from './dto.js'
@@ -64,18 +65,27 @@ export async function createTask(
       .returning()
     if (!row) throw new Error('Task insert returned no row')
 
-    await tx.insert(taskAssignees).values(
-      assigneeIds.map((memberId, index) => ({
-        projectId: scope.projectId,
-        taskId: row.id,
-        memberId,
-        assignedAt: assignedAtFor(index),
-        assignedByMemberId: ref.memberId,
-        assignedByAdminId: ref.adminId,
-        updatedByMemberId: ref.memberId,
-        updatedByAdminId: ref.adminId,
-      })),
-    )
+    const assigned = await tx
+      .insert(taskAssignees)
+      .values(
+        assigneeIds.map((memberId, index) => ({
+          projectId: scope.projectId,
+          taskId: row.id,
+          memberId,
+          assignedAt: assignedAtFor(index),
+          assignedByMemberId: ref.memberId,
+          assignedByAdminId: ref.adminId,
+          updatedByMemberId: ref.memberId,
+          updatedByAdminId: ref.adminId,
+        })),
+      )
+      .returning({ id: taskAssignees.id, memberId: taskAssignees.memberId })
+    // Queued in this transaction: the task and its messages commit together, whatever the provider is doing.
+    await enqueueAssignments(tx, {
+      projectId: scope.projectId,
+      taskId: row.id,
+      targets: assigned.map((entry) => ({ memberId: entry.memberId, assigneeRowId: entry.id })),
+    })
 
     await recordActivity(tx, scope, row.id, [
       { action: 'created', details: { toMode: input.assignmentMode } },
@@ -87,6 +97,7 @@ export async function createTask(
     return row.id
   })
 
+  await dispatchIfQueued(db, scope.projectId)
   return loadTask(db, scope.projectId, scope.actor.type, taskId)
 }
 
@@ -160,6 +171,7 @@ export async function updateTask(
     await saveTask(tx, scope, task, set, mirror)
     await recordActivity(tx, scope, taskId, events)
   })
+  await dispatchIfQueued(db, scope.projectId)
   return loadTask(db, scope.projectId, scope.actor.type, taskId)
 }
 
@@ -171,10 +183,14 @@ export async function deleteTask(
   options: { reason?: string | undefined } = {},
 ): Promise<{ id: string; title: string }> {
   requireReason(scope.actor, options.reason)
-  const [deleted] = await db
-    .delete(tasks)
-    .where(and(eq(tasks.id, taskId), eq(tasks.projectId, scope.projectId)))
-    .returning({ id: tasks.id, title: tasks.title })
-  if (!deleted) throw new ApiError('TASK_NOT_FOUND')
-  return deleted
+  return db.transaction(async (tx) => {
+    const [deleted] = await tx
+      .delete(tasks)
+      .where(and(eq(tasks.id, taskId), eq(tasks.projectId, scope.projectId)))
+      .returning({ id: tasks.id, title: tasks.title })
+    if (!deleted) throw new ApiError('TASK_NOT_FOUND')
+    // Delivery records outlive the task, but nothing more should be sent about it.
+    await cancelQueued(tx, { projectId: scope.projectId, taskId }, 'task_deleted')
+    return deleted
+  })
 }

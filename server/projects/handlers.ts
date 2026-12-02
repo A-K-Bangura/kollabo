@@ -129,7 +129,15 @@ export const switchCollaboHandler: Handler = async ({ request, db }) => {
 
   const project = await db.query.projects.findFirst({
     where: (table, { eq }) => eq(table.id, projectId),
-    columns: { id: true, name: true, createdAt: true, sessionVersion: true, status: true },
+    columns: {
+      id: true,
+      name: true,
+      createdAt: true,
+      sessionVersion: true,
+      status: true,
+      ownerMemberId: true,
+      ownershipState: true,
+    },
   })
   if (entryState(entry, project) === 'ended' || !project) throw sessionEnded(request, wallet, projectId)
 
@@ -151,6 +159,8 @@ export const getProjectHandler = withProject(async (_ctx, session) =>
       id: session.projectId,
       name: session.projectName,
       createdAt: session.projectCreatedAt,
+      ownerMemberId: session.ownerMemberId,
+      ownershipState: session.ownershipState,
     }),
   }),
 )

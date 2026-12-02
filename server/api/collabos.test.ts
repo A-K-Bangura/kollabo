@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { ApiErrorBody } from '../../shared/errors.js'
 import type { CollabosResponse, ProjectDto, TaskDto } from '../../shared/types.js'
 import { projects } from '../db/schema.js'
-import { createCollabo, createTask, TestClient, type Collabo } from '../test/client.js'
+import { createCollabo, createTask, TEST_OWNER_SECRET, TestClient, type Collabo } from '../test/client.js'
 import { createTestDatabase, type TestDatabase } from '../test/database.js'
 
 let database: TestDatabase
@@ -48,7 +48,7 @@ describe('joining several Collabos from one browser', () => {
     const a = await createCollabo({ name: 'Alpha' })
     const client = await browserIn(a)
 
-    const created = await client.post('/api/projects', { body: { name: 'Fresh', creatorName: 'Zed' } })
+    const created = await client.post('/api/projects', { body: { name: 'Fresh', creatorName: 'Zed', ownerSecret: TEST_OWNER_SECRET } })
     expect(created.status).toBe(201)
     expect(await names(client)).toEqual(['Fresh', 'Alpha'])
 

@@ -1,5 +1,5 @@
 import { and, eq } from 'drizzle-orm'
-import { MEMBER_HEADER } from '../shared/constants.js'
+import { MEMBER_HEADER, type OwnershipState } from '../shared/constants.js'
 import { uuidSchema } from '../shared/schemas.js'
 import type { Access } from './access.js'
 import type { Actor } from './actors.js'
@@ -22,6 +22,10 @@ export interface ProjectSession {
   projectName: string
   projectCreatedAt: Date
   sessionVersion: number
+  ownerMemberId: string | null
+  ownershipState: OwnershipState
+  /** Rises whenever owner credentials change hands or are reset; ends every outstanding owner proof. */
+  ownerCredentialVersion: number
 }
 
 /** What a project's current state means for a wallet entry that was issued earlier. */
@@ -69,7 +73,16 @@ export async function requireProject(ctx: RequestContext): Promise<ProjectSessio
 
   const project = await ctx.db.query.projects.findFirst({
     where: eq(projects.id, entry.projectId),
-    columns: { id: true, name: true, createdAt: true, sessionVersion: true, status: true },
+    columns: {
+      id: true,
+      name: true,
+      createdAt: true,
+      sessionVersion: true,
+      status: true,
+      ownerMemberId: true,
+      ownershipState: true,
+      ownerCredentialVersion: true,
+    },
   })
   const state = entryState(entry, project)
   if (state === 'ended' || !project) throw sessionEnded(ctx.request, wallet, entry.projectId)
@@ -80,6 +93,9 @@ export async function requireProject(ctx: RequestContext): Promise<ProjectSessio
     projectName: project.name,
     projectCreatedAt: project.createdAt,
     sessionVersion: project.sessionVersion,
+    ownerMemberId: project.ownerMemberId,
+    ownershipState: project.ownershipState,
+    ownerCredentialVersion: project.ownerCredentialVersion,
   }
 }
 

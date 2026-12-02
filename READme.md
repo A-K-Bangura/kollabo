@@ -4,7 +4,7 @@
 
 Collabo (short for *Collaboration*) gives a team one shared place to see what needs doing, who is on it, and what is finished. Open it, see the work, update the work, leave.
 
-It is deliberately small: a task list, a Today view, a month calendar and a team page. No boards, no chat, no notifications.
+It is deliberately small: a task list, a Today view, a month calendar and a team page. No boards, no chat. Optional WhatsApp reminders exist (V3) and stay **off until an operator switches them on**.
 
 - **No accounts for teams.** A team shares a project access code (like `K7QM-2XPA-9WTH`). Whoever has the code is trusted with that one Collabo.
 - **Who are you?** After entering the code you pick your name. That only labels what you change; it is *not* a login, and nobody's name is verified.
@@ -21,6 +21,16 @@ It is deliberately small: a task list, a Today view, a month calendar and a team
 | Safety | Suspended projects are refused on the server (even with old cookies); deleted projects disappear for members but are recoverable; rotating a code kills the old code and every old session. |
 
 V1 behaviour, URLs and data are preserved. See [Upgrading from V1](#upgrading-an-existing-v1-deployment).
+
+## What V3 adds
+
+| Area | V3 |
+| --- | --- |
+| Ownership | Every Collabo has **exactly one owner**, an active member shown with an *Owner* badge. The owner sets a **PIN or passphrase** (Argon2id) and needs it again, fresh, for each sensitive action. Choosing the owner's *name* proves nothing. Ownership can be **transferred**, only with a separate one-time secret the recipient must present. See [Ownership](#ownership-v3). |
+| WhatsApp reminders | Members can switch on messages for **themselves**: a verified number (a code is sent to it), an explicit consent tick, masked everywhere, opt-out at any time. Messages: new assignment, the day before a deadline, the day after a missed one, and (off by default) whole-task completion to the owner. See [WhatsApp reminders](#whatsapp-reminders-v3). |
+| Operations | Administrators get an **Ownership** queue (legacy Collabos waiting for an owner) and a **Messages** page (provider health, outbox counts, recent messages with masked numbers, pause/resume, safe retry). Everything privileged needs a reason and is audited. |
+
+Nothing is sent until an operator configures a provider **and** sets `ZIPH_SEND_ENABLED`; with the defaults V3 behaves like V2 plus owners. The rollout is in [`docs/V3_HANDOVER.md`](docs/V3_HANDOVER.md).
 
 ## How it fits together
 
@@ -78,6 +88,12 @@ Copy `.env.example` to `.env` (git-ignored). Real values are never committed.
 | `SESSION_SECRET` | yes | 32+ random characters. Signs the project session cookie. |
 | `ACCESS_CODE_PEPPER` | yes | 32+ random characters, different from `SESSION_SECRET`. Keys the hash of access codes. **Treat it as permanent:** changing it invalidates every existing access code. |
 | `ADMIN_AUTH_SECRET` | **new, optional** | 32+ random characters, different from the other two. Signs administrator sessions and encrypts their authenticator secrets. Without it `/admin` answers `503 ADMIN_NOT_CONFIGURED` and everything else works as before. |
+| `CONTACT_ENCRYPTION_KEY` | **V3, optional** | 32 random bytes, base64 (`openssl rand -base64 32`). Encrypts stored WhatsApp numbers and message bodies (AES-256-GCM). **Permanent:** losing it makes stored numbers unreadable. Without it, WhatsApp setup answers `503` and everything else works. `CONTACT_ENCRYPTION_KEY_PREVIOUS` holds the old key during a rotation. |
+| `ZIPH_API_KEY` | **V3, optional** | Ziph API key (server only, never `VITE_`). |
+| `ZIPH_BASE_URL` | V3, optional | Defaults to `https://api.ziph.dev`. Must be `https://`. |
+| `ZIPH_WHATSAPP_CHANNEL_ID` | V3, optional | A channel UUID. Unset uses the account's default WhatsApp channel. |
+| `ZIPH_SEND_ENABLED` | V3, optional | **The only way a message leaves the server.** `false` (default): nothing is sent or dispatched, messages stay queued and expire. `dry-run`: the whole pipeline runs against a mock that sends nothing. `true`: live. |
+| `CRON_SECRET` | V3, optional | 32+ random characters. Protects the scheduled endpoints; Vercel Cron sends it as `Authorization: Bearer …`. Without it the cron endpoints answer `401`. |
 
 ```bash
 openssl rand -base64 48     # run once per secret
@@ -93,7 +109,9 @@ Schema lives in [`server/db/schema.ts`](server/db/schema.ts); generated SQL live
 | --- | --- |
 | `npm run db:generate` | Turn schema changes into a new SQL migration (works offline) |
 | `npm run db:migrate` | Apply pending migrations to the database in `DATABASE_URL` |
-| `npm run db:v2:verify` | **Read-only** health report after migrating (see below) |
+| `npm run db:v2:verify` | **Read-only** health report after migrating to V2 |
+| `npm run db:v3:verify` | **Read-only** health report for V3: owner invariants, database safeguards, stuck or unresolved messages |
+| `npm run db:v3:report` | **Read-only** legacy-owner reconciliation report (`-- --json` for a machine-readable one) |
 | `npm run db:studio` | Browse the database in Drizzle Studio |
 
 ### The V2 migrations
@@ -105,6 +123,20 @@ All three are additive and non-destructive: no table is dropped, no column is dr
 | `0001_v2_schema.sql` | Generated. Adds `task_assignees`, `task_note_revisions`, `admin_audit_logs`, `rate_limits`, the Better Auth tables (`admin_users`, `admin_sessions`, `admin_auth_accounts`, `admin_verifications`, `admin_two_factors`) and `admin_accounts`; new nullable/defaulted columns on `projects`, `members`, `tasks`, `task_activity`; relaxes `created_by`/`updated_by` to "member **or** admin" with CHECK constraints. |
 | `0002_v2_backfill.sql` | One-off data step, safe to read in full: creates one `task_assignees` row for every V1 task that had an assignee (same status and completion), and copies each activity entry's actor name onto the row (so history survives renames). It does not invent assignees for tasks that had none. |
 | `0003_v2_append_only.sql` | Database triggers that refuse `UPDATE` on task activity and note revisions, and `UPDATE`/`DELETE`/`TRUNCATE` on the admin audit log (error `23001`). History cannot be edited even by a bug or by the application's own database user. |
+
+### The V3 migrations
+
+Also additive: nothing is dropped and no V2 row is rewritten.
+
+| File | What it does |
+| --- | --- |
+| `0004_v3_ownership.sql` | Generated. `projects.owner_member_id` (a composite foreign key, so the owner must belong to the same Collabo), `ownership_state`, `owner_credential_version`, `timezone`, `notifications_paused_at`; `tasks.schedule_revision`; tables for owner credentials, setup grants, transfers, the immutable ownership history and used proof nonces. |
+| `0005_v3_ownership_backfill.sql` | Hand-written, idempotent. V2 recorded **no creator**, so the only creator that can be proven is the sole member of a one-member Collabo: it becomes owner in `setup_required`. **Every other existing Collabo stays `unresolved`** for an administrator. Nothing is guessed from activity or names. |
+| `0006_v3_ownership_guards.sql` | Triggers: ownership history is append-only; an owner must be an active member of that Collabo and cannot be deactivated while owner. |
+| `0007_v3_notifications.sql` | Generated. Contacts, phone-check challenges, the append-only consent log, per-Collabo settings, the outbox (`notification_jobs`), `notification_attempts` and the single-row platform switch. |
+| `0008_v3_notifications_guards.sql` | Default settings for every existing Collabo and the platform row; append-only triggers for attempts and consents; a trigger that makes a message's request body **immutable once frozen**. |
+
+Rolling back is covered in [`docs/V3_HANDOVER.md`](docs/V3_HANDOVER.md#rollback).
 
 Drizzle applies every pending migration in **one transaction**, so a failure rolls the whole upgrade back and leaves the database exactly as it was.
 
@@ -188,14 +220,43 @@ The confirmation dialog states what will change before you agree. All the rules 
 
 Only the assigned person changes their own progress; an administrator may change anyone's (with a reason). Concurrency uses **three separate version checks** so unrelated edits don't collide: the task's `version` (edits, reopen), each assignee's own `version` (their progress; teammates progressing at the same time never conflict), and the note's version. Any stale write is `409` (`TASK_CONFLICT`, `ASSIGNEE_CONFLICT`, `NOTE_CONFLICT`); in the UI a stale note edit keeps what you typed and offers **Refresh**.
 
-## Notification readiness (nothing is sent)
+## Ownership (V3)
 
-V2 deliberately has **no** WhatsApp/Ziph integration, no credentials, no sends, no queue, no cron and no background workers. What it does preserve, so a later phase can build on it:
+- **One owner, always an active member of that Collabo.** The database enforces it (a composite foreign key plus triggers): the owner cannot be cleared, cannot belong to another Collabo, and cannot be deactivated while owner.
+- **The creator sets the owner secret when creating the Collabo**; the Collabo, its members, the owner reference and the credential are created in one transaction. The secret is hashed (Argon2id, parameters stored with each hash) and is never returned, logged or recoverable. A numeric PIN needs 8+ digits; a passphrase 12+ characters.
+- **A fresh proof for every sensitive action.** `POST /api/owner/verify` trades the secret for a proof that is valid for **one action**, **one Collabo**, **one owner**, **one credential version**, **five minutes**, and works **once**. It travels in an `x-owner-proof` header, never a cookie. Wrong secrets are throttled by an atomic counter (five tries per round, then a lockout that grows from a minute to a day) and per client.
+- **Transfers.** The owner picks an active member (fresh proof). A single-use acceptance secret (≈99 bits) is shown **once** to the owner, for *private* delivery; only a keyed hash is stored. The recipient must present it **and** choose their own owner secret. The change is one locked transaction (it re-checks the offer, expiry, owner, credential version and that the recipient is still active), so simultaneous acceptances, a cancellation, or a removal racing it cannot produce two owners or a removed owner. Offers last 24 hours, allow five wrong tries, and are cancellable. The old owner's secret and any proofs die with the handover.
+- **Honest limitation.** Members are unverified names, so a transfer proves *possession of a secret*, not who a person is.
+- **Existing Collabos (legacy).** A one-member Collabo gets that member as owner in `setup_required`; every other Collabo is `unresolved`. Both keep working fully; only owner-only actions wait. An administrator resolves them in **Admin → Ownership**: they name the owner (with a reason), which issues a **single-use setup code shown once**, and the owner then sets their secret. Holding the project code never claims anything. `npm run db:v3:report` lists what is waiting.
+- **Forgotten secret.** Nobody can recover it (only a hash exists). An administrator resets it: the credential is destroyed, the version moves on, any offer is cancelled, and a setup code lets the owner choose a new one. All audited, with the reason.
 
-- `task_activity` records, with exact timestamps and IDs, every event a future notifier would care about: `created`, `updated` (with `details.changed` listing which fields changed, never their text, and `details.dueDate` `{from, to}` when a deadline moved), `assignee_added`, `assignee_removed`, `assignee_status_changed` (a person started or finished their part), `status_changed` (aggregate completed/reopened, with a `details.trigger` of `group_completion`, `all_completed`, `reopened`…), `mode_changed`, `note_edited`, `note_cleared`.
-- Each row names the **actor**, the **subject member** (who was assigned/removed/progressed), the task and the project, in stable IDs, and a name snapshot for readability.
-- Note edits are activity rows too, but nothing is meant to notify on every revision.
-- Contact details and consent are **not** collected: no phone fields exist. A future send needs its own phase: phone collection and verification, consent and opt-out, delivery and error handling.
+## WhatsApp reminders (V3)
+
+**A member's number**
+- Optional and per Collabo. The member enters an international number (`+23276123456`; nothing assumes Sierra Leone), receives a 6-digit code **on that number**, enters it, and ticks an explicit consent box. The consent text, its version and the time are stored. Until a real code has reached a real person, nothing is marked verified, and with live sending off the screen says so instead.
+- **Stored encrypted** (AES-256-GCM, `CONTACT_ENCRYPTION_KEY`), found only through a keyed fingerprint, shown **masked** (`+232•••••210`) and never in a list, an API reply, a log or a message record.
+- **Nobody can take over, or probe, a contact** just by knowing the project code and picking a name: *changing* a number sends the code to the number **already on file** first; *removing* it needs the same; switching messages *back on* needs a code to the number on file. Switching **off** needs nothing and is immediate (it can only stop things), and withdraws what is waiting. A number that already belongs to someone else in the Collabo gets an identical-looking answer and no message.
+- Codes are random, hashed, ten-minute, five guesses, three resends, one minute apart, and limited per person, per number (across all Collabos), per client, per Collabo and per day for the whole service. Finished checks are deleted after a week.
+- Being assigned never opts anyone in.
+
+**What is sent** (only to people who have opted in, only for Collabos that allow it, never for a suspended, deleted or paused one)
+
+| Message | When | Who |
+| --- | --- | --- |
+| Assignment | A person is newly assigned | That person. Editing a title or adding someone else does not re-notify existing assignees. |
+| Upcoming | The Collabo's **local day before** the due date | Assignees who still have work (ALL: only those who haven't finished their own part; ANY: nobody once anyone has finished) |
+| Overdue | The local day **after** the due date, **once**, up to three days late, then dropped | Same |
+| Completion | A whole task is completed (**off by default**) | The owner, if they opted in |
+
+The owner (with their PIN) or an administrator switches categories on or off; a member's own consent always wins. There is no message for individual status changes or note edits, none on the due date itself, and no retroactive reminder for a task that was due today when created. A deadline change or a reopened task starts a new "cycle" (`tasks.schedule_revision`), so a reminder can be sent again for a genuinely new date but never twice for the same one. Messages carry the Collabo name and the task title and date, never a description, note, code or link.
+
+**How sending works.** Changes write messages into a **transactional outbox** in the same transaction, so the provider being down can never fail a task write. A worker claims each message with a lease (`FOR UPDATE SKIP LOCKED`), **re-checks eligibility immediately before sending**, freezes the exact request body before the first attempt (a database trigger forbids changing it), and uses one stable `Idempotency-Key` for every retry. Uncertain answers (a 502, a dropped connection) are retried with the same key and body or reconciled, **never re-keyed**; a message that might already be out is never silently cancelled. `accepted` is not `delivered`: the provider documents no outbound status webhooks, so statuses are read back with `GET /v1/messages/{id}`. Provider answers that stop everything (bad key, expired plan, disconnected channel, no allowance) put a **hold** on sending until an administrator resumes.
+
+**Timing.** Assignment messages are attempted right after the change commits (in the background, on their own connection) and by the daily job as a fallback. **Reminders go out once a day**, from a Vercel Cron at 08:00 UTC; "the day before" is the *Collabo's* local calendar day (`projects.timezone`, default `Africa/Freetown`). There is no promise of morning-local delivery in every time zone, and Vercel's Hobby plan allows one cron run per day with an imprecise start time.
+
+**Privacy.** The text of finished messages is erased after 30 days; verification codes are removed as soon as they are used or expire.
+
+**Cost.** Each WhatsApp message, including each verification code, uses allowance on your Ziph plan. See the limits above, the platform kill switch (**Admin → Messages → Pause all sending**) and the per-Collabo pause.
 
 ## Switching between Collabos
 
@@ -247,6 +308,12 @@ Collabo uses a shared secret instead of accounts for teams, so that secret is ha
 - Only an allow-list of sign-in endpoints is reachable; everything else the library offers (sign-up, email/password reset, social login, two-factor *disable*, session listing, user updates) is not routed.
 - Failed sign-ins look identical whether the email exists, is deactivated, or the password is wrong.
 
+**Ownership and messaging (V3)**
+- Every V3 write uses the **strict origin check** (an `Origin` naming this host is *required*, `Sec-Fetch-Site` must be same-origin, bodies must be JSON), on top of `SameSite=Strict`. The older V2 project routes keep their existing check.
+- Owner proofs, transfer secrets, setup secrets and verification codes are random, short-lived, bound to what they were issued for, attempt-limited, and stored only as hashes.
+- Provider credentials, the encryption key and the cron secret are server-only environment variables. No `VITE_*` variable carries any of them.
+- Scheduled endpoints (`/api/internal/notifications/*`) need the cron secret (constant-time check) and give one plain `401` for every failure.
+
 **Everything else:** validated input on every mutation (Zod), parameterised SQL via Drizzle, JSON-only bodies with a 128 KB cap, `Cache-Control: no-store` on every API response, a strict Content-Security-Policy and other headers in `vercel.json`, and logs that never include codes, hashes, names, query text or connection strings.
 
 **Impersonation:** the "who are you" choice is trust between teammates, not security. Anyone with the code can act as anyone, and the app says so. If a code leaks: **Team → Collabo access → Regenerate Code** (or ask an administrator to rotate it).
@@ -254,6 +321,18 @@ Collabo uses a shared secret instead of accounts for teams, so that secret is ha
 ## API
 
 All responses are JSON. Errors always look like `{ "error": { "code": "TASK_CONFLICT", "message": "…" } }` (validation errors add per-field `details`). Project routes need the session cookie; routes that attribute a change also need the acting member in an `x-member-id` header.
+
+**Ownership and WhatsApp (members)**
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/owner` | Who owns the Collabo and any pending offer (never a secret) |
+| `POST /api/owner/verify` | Owner secret → one-action proof (`x-owner-proof`) |
+| `POST /api/owner/setup` · `PUT /api/owner/secret` | Finish setup with an administrator's code / change the owner secret |
+| `POST /api/owner/transfers` · `DELETE /api/owner/transfers/:id` · `POST /api/owner/transfers/:id/accept` | Offer (proof) / cancel (proof) / accept (the secret) |
+| `GET` / `PATCH /api/project/notification-settings` | Read / change what the Collabo sends (owner proof) |
+| `GET /api/me/whatsapp` · `POST …/start-verification` · `…/verify` · `…/resend` · `…/start-removal` · `…/opt-out` | A member's own number |
+| `GET/POST /api/internal/notifications/daily` · `…/dispatch` | Scheduled jobs (cron secret only) |
 
 **Project (members)**
 
@@ -288,7 +367,9 @@ All responses are JSON. Errors always look like `{ "error": { "code": "TASK_CONF
 | `npm run lint` | Oxlint |
 | `npm test` | Run the test suite once |
 | `npm run admin:create` | Create an administrator / reset their authenticator |
-| `npm run db:v2:verify` | Read-only post-migration health report |
+| `npm run db:v2:verify` | Read-only post-migration health report (V2) |
+| `npm run db:v3:verify` | Read-only health report for V3 (owners, safeguards, stuck messages) |
+| `npm run db:v3:report` | Read-only legacy-owner reconciliation report |
 
 ```
 api/index.ts       the one Vercel Function (just hands requests to the router)
@@ -313,15 +394,17 @@ npm test
 
 The server tests call the real exported handlers with real `Request`s and a cookie jar on an in-process Postgres (PGlite) built from the actual SQL migrations, so constraints, triggers and transactions behave as in production. They cover, among much else: every V1 rule; **ALL/ANY semantics and every mode-switch case**; per-assignee, task and note concurrency (409s, and simultaneous saves with one winner); note immutability and ordering; member rename/removal/bring-back with resolution; project isolation across all new endpoints and tables; **the V1 → V2 migration run on seeded V1 data** (every task, member and activity row survives; statuses and completion preserved; no invented assignees; V1-shaped writes still accepted); the post-migration health check catching deliberate corruption; admin sign-in, mandatory two-factor, forced password change, deactivation mid-session, throttling per client and per account, CSRF, forged cookies; **a route-table walk proving every admin endpoint refuses strangers, project members, half-set-up admins and accepts a complete admin**; suspension/deletion/recovery/rotation enforced against old cookies; audit completeness, atomicity (a failed request leaves no change and no audit row), append-only enforcement, and no secrets in the log.
 
+**V3** adds: Argon2id hashing and token primitives; owner proofs (action-scoped, single-use, expiring, forged or cross-Collabo rejected); atomic lockout under parallel guessing; transfers (secret, expiry, cancel, attempt limit, removal and credential-version races); legacy backfill on seeded V1 data and the admin resolution queue; OTP enrolment, hijack protection, enumeration resistance and rate limits; **contract tests against every response in the Ziph reference** (by code, never wording); the outbox, eligibility re-checks, frozen bodies, stable keys, leases and takeover; ALL/ANY, deadline-change, reopen, time-zone and **daylight-saving** reminder behaviour; duplicate and overlapping cron runs; bounded, resumable batches; retention; the cron endpoints' authentication; and the admin controls. A separate suite (`concurrency.pg.test.ts`) runs the race tests against a **real PostgreSQL server** when one is installed (it starts a throwaway one; it skips itself otherwise), because PGlite runs one query at a time and cannot show real lock behaviour.
+
 The browser flows (multi-assignee creation, notes and a note conflict, ANY completion and reopen, mode-change confirmation, removal with hand-over, admin sign-in with real TOTP enrolment, override with reason, suspend/reactivate seen from a member's browser, code rotation, delete/recover, adding an administrator, phone and desktop layouts) were driven in Chromium against the running app and database during development; those scripts are not part of the repository.
 
 ## Deploy to Vercel
 
 1. Push to GitHub and **import in Vercel**. `vercel.json` sets the build, output folder, the single-page-app rewrite (everything except `/api/*` serves `index.html`) and security headers.
-2. **Settings → Environment Variables:** `DATABASE_URL`, `SESSION_SECRET`, `ACCESS_CODE_PEPPER` and (for the admin area) `ADMIN_AUTH_SECRET`, for Production (and Preview, ideally pointing at a Neon branch). Use freshly generated secrets.
+2. **Settings → Environment Variables:** `DATABASE_URL`, `SESSION_SECRET`, `ACCESS_CODE_PEPPER` and (for the admin area) `ADMIN_AUTH_SECRET`, plus, for V3 messaging, `CONTACT_ENCRYPTION_KEY` and `CRON_SECRET` (and `ZIPH_*` only when you are ready: see [`docs/V3_HANDOVER.md`](docs/V3_HANDOVER.md)), for Production (and Preview, ideally pointing at a Neon branch). Use freshly generated secrets.
 3. **Run the migrations** against the production database ([steps above](#upgrading-an-existing-v1-deployment)). They are not part of the build.
 4. **Create the first administrator** with `npm run admin:create`.
-5. In **Settings → Functions**, set the region closest to your Neon region. Use Node.js 22+.
+5. In **Settings → Functions**, set the region closest to your Neon region. Use Node.js 22+. `vercel.json` raises the API function's `maxDuration` to 60 seconds and registers one daily cron (`/api/internal/notifications/daily`, 08:00 UTC).
 
 ### Troubleshooting
 
@@ -339,9 +422,14 @@ The browser flows (multi-assignee creation, notes and a note conflict, ANY compl
 - Failed admin sign-ins are rate-limited but not individually audit-logged; sign-ins that succeed are.
 - The "Your Collabos" list belongs to a browser, not a person (there are no accounts). A new device or cleared cookies means entering each code once again.
 - The authenticator and backup-code flow relies on the library's TOTP; there is no SMS/email fallback by design (no email provider is configured).
-- Notifications, WhatsApp and phone numbers are intentionally absent (see above).
+- **WhatsApp is verified against the provider's documented contract only.** No live Ziph key, channel or consenting recipient was available when V3 was built, so the adapter is tested against the reference's responses (fixtures) and a scripted stand-in, not the live service. Do the first controlled send before relying on it ([checklist](docs/V3_HANDOVER.md#operator-checklist)).
+- A member's number proves control of **a phone**, not a person: Collabo has no accounts, so the project code plus a chosen name is all that identifies someone. The protections above stop that from being used to take over or discover a number, but cannot make a name a login.
+- Anyone with the project code can switch another member's messages **off** (it only stops messages; turning them back on needs a code to their number).
+- Reminders are calendar-based and run once a day. They are not minute-precise, and a day the cron does not run is not made up for past three days (overdue) or at all (day-before).
+- Only the owner secret is slow-hashed; a forgotten one can only be reset by an administrator.
+- `notification_jobs.task_id` has no foreign key on purpose (delivery records must outlive a deleted task).
 - Project-wide "plan" and "billing status" columns exist and are shown to administrators, but nothing enforces or bills against them.
 
 ## What is intentionally not here
 
-Public sign-up, passwords for team members, OAuth, email, realtime sync or polling, offline editing, push notifications, comments, attachments, subtasks, recurring tasks, notifications, labels, per-project roles, custom statuses or priorities, integrations, analytics. Collabo is a task list; everything else supports the task list.
+Public sign-up, passwords for team members, OAuth, email, SMS, inbound WhatsApp (replies, buttons, menus, webhooks), realtime sync or polling, offline editing, push notifications, comments, attachments, subtasks, recurring tasks, payments or subscriptions, per-hour reminder settings, labels, per-project roles, custom statuses or priorities, integrations, analytics. Collabo is a task list; everything else supports the task list.

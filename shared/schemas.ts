@@ -2,11 +2,18 @@ import { z } from 'zod'
 import { normalizeAccessCode } from './access-code.js'
 import {
   ASSIGNMENT_MODES,
+  JOB_STATUSES,
   LIMITS,
+  NOTIFICATION_EVENTS,
+  OWNER_ACTIONS,
   PROJECT_STATUSES,
   TASK_PRIORITIES,
   TASK_STATUSES,
 } from './constants.js'
+import { normalizeOneTimeSecret } from './one-time-secret.js'
+import { normalizePhone, PHONE_HELP } from './phone.js'
+import { isValidTimeZone } from './timezone.js'
+import { normalizeOwnerSecret, OWNER_SECRET_MAX, ownerSecretProblem } from './owner-secret.js'
 
 const requiredText = (label: string, max: number) =>
   z
@@ -89,11 +96,106 @@ export const accessCodeSchema = z
     return code
   })
 
+/**
+ * An owner PIN or passphrase (see shared/owner-secret.ts). Hashed on the server and never
+ * returned, logged or recoverable: forgetting it means an administrator resets it.
+ */
+export const ownerSecretSchema = z
+  .string()
+  .max(OWNER_SECRET_MAX + 64, `Use ${OWNER_SECRET_MAX} characters or fewer`)
+  .transform((value, ctx) => {
+    const problem = ownerSecretProblem(value)
+    if (problem) {
+      ctx.issues.push({ code: 'custom', message: problem, input: value })
+      return z.NEVER
+    }
+    return normalizeOwnerSecret(value)
+  })
+
 export const createProjectSchema = z.object({
   name: projectNameSchema,
   creatorName: personNameSchema,
   memberNames: z.array(personNameSchema).max(LIMITS.membersPerRequest).default([]),
+  /** The creator becomes the Collabo's owner and protects owner-only actions with this. */
+  ownerSecret: ownerSecretSchema,
 })
+
+/** What someone typed or pasted as a single-use secret; anything malformed is rejected without saying why. */
+export const oneTimeSecretSchema = z
+  .string()
+  .max(64, 'That code is too long')
+  .transform((value, ctx) => {
+    const secret = normalizeOneTimeSecret(value)
+    if (secret === null) {
+      ctx.issues.push({ code: 'custom', message: 'Enter a code like K7QM2-XPA9W-TH4RJ-8DNCE', input: value })
+      return z.NEVER
+    }
+    return secret
+  })
+
+/** Presenting the owner secret to get a proof for one action. */
+export const ownerVerifySchema = z.object({
+  action: z.enum(OWNER_ACTIONS),
+  /** Not validated against the policy: it is only compared with the stored hash. */
+  secret: z.string().min(1, 'Enter your PIN or passphrase').max(OWNER_SECRET_MAX + 64),
+})
+
+export const startTransferSchema = z.object({ recipientMemberId: uuidSchema })
+
+/** The recipient accepting: the secret they were given, and the owner secret they choose for themselves. */
+export const acceptTransferSchema = z.object({
+  transferSecret: oneTimeSecretSchema,
+  newOwnerSecret: ownerSecretSchema,
+})
+
+/** An owner finishing setup with the single-use secret an administrator gave them. */
+export const completeSetupSchema = z.object({
+  setupSecret: oneTimeSecretSchema,
+  ownerSecret: ownerSecretSchema,
+})
+
+export const changeOwnerSecretSchema = z.object({ newOwnerSecret: ownerSecretSchema })
+
+/** An administrator naming who owns a Collabo (always with a reason, which is audited). */
+export const adminAssignOwnerSchema = z.object({ memberId: uuidSchema, reason: reasonSchema })
+
+/** Asking for a code for this number. The country code is required; spaces and dashes are forgiven. */
+export const startVerificationSchema = z.object({
+  phone: z
+    .string()
+    .max(40, 'That number is too long')
+    .transform((value, ctx) => {
+      const phone = normalizePhone(value)
+      if (phone === null) {
+        ctx.issues.push({ code: 'custom', message: PHONE_HELP, input: value })
+        return z.NEVER
+      }
+      return phone
+    }),
+})
+
+/** The six-digit code, and (when it completes setting up messages) the explicit agreement. */
+export const verifyCodeSchema = z.object({
+  code: z
+    .string()
+    .transform((value) => value.replace(/\s/g, ''))
+    .pipe(z.string().regex(/^[0-9]{6}$/, 'Enter the 6-digit code')),
+  consent: z.boolean().optional(),
+})
+
+/** Switching message categories on or off for a Collabo. */
+export const notificationSettingsPatchSchema = z
+  .object({
+    assignment: z.boolean().optional(),
+    upcoming: z.boolean().optional(),
+    overdue: z.boolean().optional(),
+    completion: z.boolean().optional(),
+  })
+  .refine((patch) => Object.values(patch).some((value) => value !== undefined), { message: 'Nothing to change.' })
+
+export const adminNotificationSettingsPatchSchema = notificationSettingsPatchSchema.and(
+  z.object({ reason: reasonSchema }),
+)
 
 export const createSessionSchema = z.object({ code: accessCodeSchema })
 
@@ -240,6 +342,24 @@ export const adminAuditQuerySchema = pageQuerySchema.extend({
   projectId: uuidSchema.optional(),
   adminId: z.string().trim().min(1).max(64).optional(),
   action: z.string().trim().min(1).max(64).optional(),
+})
+
+/** `?state=` for the ownership resolution queue. */
+export const adminOwnershipQueueQuerySchema = pageQuerySchema.extend({
+  state: z.enum(['all', 'unresolved', 'setup_required']).default('all'),
+})
+
+/** `?status=&event=&projectId=` for the message queue. */
+export const adminJobsQuerySchema = pageQuerySchema.extend({
+  status: z.enum(['all', ...JOB_STATUSES]).default('all'),
+  event: z.enum(['all', ...NOTIFICATION_EVENTS]).default('all'),
+  projectId: uuidSchema.optional(),
+})
+
+/** The IANA time zone a Collabo's reminder dates are worked out in (always with a reason). */
+export const adminTimezoneSchema = z.object({
+  timezone: z.string().trim().max(64).refine(isValidTimeZone, 'Use a time zone name such as Africa/Freetown'),
+  reason: reasonSchema,
 })
 
 /** Actions that must always be explained. */

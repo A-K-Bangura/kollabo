@@ -62,3 +62,9 @@ export function formatRefreshed(timestamp: number, now: number = Date.now()): st
 export function relativeTime(iso: string): string {
   return `${formatDistanceToNowStrict(parseISO(iso))} ago`
 }
+
+/** "in 23 hours" for a moment still to come (an expiry), or "now" once it has passed. */
+export function timeUntil(iso: string): string {
+  const target = parseISO(iso)
+  return target.getTime() <= Date.now() ? 'now' : `in ${formatDistanceToNowStrict(target)}`
+}

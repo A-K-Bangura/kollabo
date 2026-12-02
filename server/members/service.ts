@@ -2,28 +2,42 @@ import { and, asc, count, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import type { MemberDto } from '../../shared/types.js'
 import type { Scope } from '../actors.js'
 import type { Database } from '../db/client.js'
-import { members, taskAssignees, tasks } from '../db/schema.js'
+import { members, projects, taskAssignees, tasks } from '../db/schema.js'
 import { ApiError } from '../errors.js'
+import { cancelQueued, dispatchIfQueued } from '../notifications/outbox.js'
 import { recordActivity } from '../tasks/activity.js'
 import { applyAssignmentChange } from '../tasks/assignment.js'
 import { activeAssignees, lockTask, saveTask } from '../tasks/internal.js'
 
-export function toMemberDto(member: typeof members.$inferSelect): MemberDto {
+export function toMemberDto(member: typeof members.$inferSelect, ownerMemberId: string | null = null): MemberDto {
   return {
     id: member.id,
     name: member.name,
     isActive: member.isActive,
+    isOwner: member.id === ownerMemberId,
     createdAt: member.createdAt.toISOString(),
   }
 }
 
+/** The current owner's member id (null while a legacy Collabo waits for an administrator). */
+export async function ownerOf(db: Database, projectId: string): Promise<string | null> {
+  const project = await db.query.projects.findFirst({
+    where: eq(projects.id, projectId),
+    columns: { ownerMemberId: true },
+  })
+  return project?.ownerMemberId ?? null
+}
+
 /** Every member, including removed ones, so old tasks and activity still resolve a name. */
 export async function listMembers(db: Database, projectId: string): Promise<MemberDto[]> {
-  const rows = await db.query.members.findMany({
-    where: eq(members.projectId, projectId),
-    orderBy: [asc(members.createdAt), asc(members.id)],
-  })
-  return rows.map(toMemberDto)
+  const [rows, owner] = await Promise.all([
+    db.query.members.findMany({
+      where: eq(members.projectId, projectId),
+      orderBy: [asc(members.createdAt), asc(members.id)],
+    }),
+    ownerOf(db, projectId),
+  ])
+  return rows.map((row) => toMemberDto(row, owner))
 }
 
 export interface AddMembersResult {
@@ -98,7 +112,7 @@ export async function addMembers(
           skipped.push(name)
         }
       }
-      result.push(...inserted.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).map(toMemberDto))
+      result.push(...inserted.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).map((row) => toMemberDto(row)))
     }
 
     return { members: result, skipped }
@@ -128,7 +142,7 @@ export async function renameMember(
     .where(and(eq(members.id, memberId), eq(members.projectId, projectId)))
     .returning()
   if (!row) throw new ApiError('MEMBER_NOT_FOUND')
-  return toMemberDto(row)
+  return toMemberDto(row, await ownerOf(db, projectId))
 }
 
 export async function reactivateMember(
@@ -181,6 +195,11 @@ export async function deactivateMember(
     if (!target) throw new ApiError('MEMBER_NOT_FOUND')
     if (!target.isActive) return
     if (active.length <= 1) throw new ApiError('LAST_MEMBER')
+
+    // The owner cannot leave while they own the Collabo. Read after the member locks above, so a
+    // transfer that is being accepted at this very moment (it locks its recipient the same way)
+    // is either fully visible here or waits for this to finish.
+    if ((await ownerOf(tx, scope.projectId)) === memberId) throw new ApiError('OWNER_CANNOT_BE_REMOVED')
 
     // A hand-over target must be a different, active member of this project, whether or not
     // there turns out to be anything to hand over.
@@ -238,7 +257,10 @@ export async function deactivateMember(
       .update(members)
       .set({ isActive: false, deactivatedAt: sql`now()`, updatedAt: sql`now()` })
       .where(and(eq(members.id, memberId), eq(members.projectId, scope.projectId)))
+    // A person who has left is sent nothing further.
+    await cancelQueued(tx, { projectId: scope.projectId, memberIds: [memberId] }, 'member_inactive')
   })
+  await dispatchIfQueued(db, scope.projectId)
 }
 
 /** The tasks (of these) that have exactly one active assignee. */

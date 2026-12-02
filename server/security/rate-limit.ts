@@ -47,6 +47,37 @@ export const ADMIN_MFA_POLICY: RateLimitPolicy = {
 }
 
 /**
+ * Wrong owner secrets, setup secrets or transfer secrets per client. Each Collabo also has its own
+ * lockout (see ownership/credentials.ts); this stops one machine spreading guesses across many.
+ */
+export const OWNER_SECRET_IP_POLICY: RateLimitPolicy = {
+  name: 'owner-secret',
+  maxAttempts: 20,
+  windowSeconds: 15 * 60,
+}
+
+/*
+ * Every code sent to a phone costs money and can annoy a stranger, so sending is limited from every
+ * direction at once: per person, per number (across ALL Collabos, so one number cannot be flooded
+ * from many), per client, per Collabo, and for the whole service per day. Each send counts,
+ * including resends; checking a code someone received is limited separately.
+ */
+export const OTP_MEMBER_POLICY: RateLimitPolicy = { name: 'otp-member', maxAttempts: 5, windowSeconds: 60 * 60 }
+export const OTP_PHONE_POLICY: RateLimitPolicy = { name: 'otp-phone', maxAttempts: 4, windowSeconds: 60 * 60 }
+export const OTP_IP_POLICY: RateLimitPolicy = { name: 'otp-ip', maxAttempts: 10, windowSeconds: 60 * 60 }
+export const OTP_PROJECT_POLICY: RateLimitPolicy = { name: 'otp-project', maxAttempts: 30, windowSeconds: 60 * 60 }
+export const OTP_GLOBAL_POLICY: RateLimitPolicy = { name: 'otp-global', maxAttempts: 500, windowSeconds: 24 * 60 * 60 }
+/** Wrong codes per client. (Each check also has its own attempt limit.) */
+export const OTP_VERIFY_IP_POLICY: RateLimitPolicy = { name: 'otp-verify', maxAttempts: 30, windowSeconds: 15 * 60 }
+
+/** Starting ownership transfers, issuing owner proofs: a few a minute is plenty for a person. */
+export const OWNER_ACTION_POLICY: RateLimitPolicy = {
+  name: 'owner-action',
+  maxAttempts: 30,
+  windowSeconds: 10 * 60,
+}
+
+/**
  * Counters live in Postgres because serverless instances share no memory. They are keyed
  * by the client IP, or by a `subject` (such as an email address) when a policy needs to
  * throttle an account rather than a client. Only a keyed hash is ever stored.

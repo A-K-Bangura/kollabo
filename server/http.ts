@@ -131,6 +131,37 @@ export function assertSameOrigin(request: Request): void {
   if (originHost !== host) throw new ApiError('FORBIDDEN_ORIGIN')
 }
 
+/**
+ * The strict CSRF check, for writes that must come from this site's own pages: administrators,
+ * and every V3 write (owner actions, WhatsApp contacts, notification settings). Layered on
+ * purpose:
+ *  1. the session cookie is SameSite=Strict, so browsers do not attach it to cross-site requests;
+ *  2. the request must carry an `Origin` header naming this exact host (browsers always send one
+ *     on such requests; unlike assertSameOrigin, a request without it is refused);
+ *  3. when the browser reports `Sec-Fetch-Site`, it must say same-origin (or none);
+ *  4. bodies must be JSON (see readJson), which a cross-site HTML form cannot send.
+ */
+export function assertStrictOrigin(request: Request): void {
+  if (SAFE_METHODS.has(request.method)) return
+
+  const origin = request.headers.get('origin')
+  if (!origin) throw new ApiError('FORBIDDEN_ORIGIN')
+  const host =
+    request.headers.get('x-forwarded-host') ?? request.headers.get('host') ?? new URL(request.url).host
+  let originHost: string
+  try {
+    originHost = new URL(origin).host
+  } catch {
+    throw new ApiError('FORBIDDEN_ORIGIN')
+  }
+  if (originHost !== host) throw new ApiError('FORBIDDEN_ORIGIN')
+
+  const fetchSite = request.headers.get('sec-fetch-site')
+  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+    throw new ApiError('FORBIDDEN_ORIGIN')
+  }
+}
+
 export function errorResponse(error: unknown, request: Request): Response {
   if (error instanceof ApiError) {
     // Errors that must change the session cookie (a session that ended) carry their own Set-Cookie.

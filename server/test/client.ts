@@ -62,6 +62,8 @@ export class TestClient {
         : {}),
       ...options.headers,
     })
+    // A browser always names its origin on a write. (Tests that need it absent or foreign pass `origin` themselves.)
+    if (method !== 'GET' && !headers.has('origin')) headers.set('origin', 'https://collabo.test')
     const cookie = [...this.jar].map(([name, value]) => `${name}=${value}`).join('; ')
     if (cookie) headers.set('cookie', cookie)
     const actor = options.actor === undefined ? this.memberId : options.actor
@@ -100,9 +102,14 @@ export class TestClient {
   delete = <T>(path: string, options?: SendOptions) => this.send<T>('DELETE', path, options)
 }
 
+/** The owner PIN/passphrase every test Collabo is created with. */
+export const TEST_OWNER_SECRET = 'correct horse battery staple'
+
 export interface Collabo {
   /** Signed in, acting as the creator. */
   client: TestClient
+  /** The creator's owner PIN/passphrase. */
+  ownerSecret: string
   projectId: string
   code: string
   creator: MemberDto
@@ -115,14 +122,16 @@ export interface Collabo {
 
 /** Creates a Collabo through the public API; the returned client is signed in as its creator. */
 export async function createCollabo(
-  options: { name?: string; creatorName?: string; memberNames?: string[] } = {},
+  options: { name?: string; creatorName?: string; memberNames?: string[]; ownerSecret?: string } = {},
 ): Promise<Collabo> {
+  const ownerSecret = options.ownerSecret ?? TEST_OWNER_SECRET
   const client = new TestClient()
   const result = await client.post<CreateProjectResponse>('/api/projects', {
     body: {
       name: options.name ?? 'Test Collabo',
       creatorName: options.creatorName ?? 'Alhaji',
       memberNames: options.memberNames ?? ['Mariama', 'Ibrahim'],
+      ownerSecret,
     },
   })
   if (result.status !== 201) throw new Error(`createCollabo failed: ${JSON.stringify(result.body)}`)
@@ -142,7 +151,7 @@ export async function createCollabo(
     copy.memberId = member(name).id
     return copy
   }
-  return { client, projectId: project.id, code: accessCode, creator, members, member, as }
+  return { client, ownerSecret, projectId: project.id, code: accessCode, creator, members, member, as }
 }
 
 /** Signs a fresh browser in with a code, as a teammate would. */

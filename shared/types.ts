@@ -1,7 +1,18 @@
 import type {
+  JobStatus,
+  NotificationEvent,
+  ProviderHealth,
+  ProviderStatus,
+  ContactEvent,
+  VerificationPurpose,
   ActivityAction,
   ActorType,
   AssignmentMode,
+  OwnerAction,
+  OwnershipEvent,
+  OwnershipState,
+  SetupGrantPurpose,
+  TransferStatus,
   ProjectStatus,
   TaskPriority,
   TaskStatus,
@@ -13,6 +24,10 @@ export interface ProjectDto {
   id: string
   name: string
   createdAt: string
+  /** The one member who owns this Collabo, or null while a legacy Collabo waits for an administrator. */
+  ownerMemberId: string | null
+  /** Whether the owner can use owner-only actions yet (see OWNERSHIP_STATES). */
+  ownershipState: OwnershipState
 }
 
 /** One Collabo this browser has joined, as listed in the switcher. Never includes the access code. */
@@ -35,6 +50,8 @@ export interface MemberDto {
   name: string
   /** Removed members stay in the list (inactive) so history keeps its names. */
   isActive: boolean
+  /** True for the Collabo's one current owner. A badge, not a credential: choosing this name proves nothing. */
+  isOwner: boolean
   createdAt: string
 }
 
@@ -142,6 +159,38 @@ export interface NoteRevisionDto {
   createdAt: string
 }
 
+/** A pending ownership hand-over, as everyone in the Collabo may see it. It never includes the secret. */
+export interface OwnershipTransferDto {
+  id: string
+  initiatorMemberId: string
+  initiatorName: string
+  recipientMemberId: string
+  recipientName: string
+  createdAt: string
+  expiresAt: string
+}
+
+/** Who owns the Collabo and whether a hand-over is waiting. Safe for every member to read. */
+export interface OwnershipDto {
+  ownerMemberId: string | null
+  state: OwnershipState
+  /** The one transfer waiting to be accepted, if any (expired ones are not shown). */
+  transfer: OwnershipTransferDto | null
+}
+
+/** A short-lived proof that the owner just presented their secret, good for one action. */
+export interface OwnerProofResponse {
+  proof: string
+  action: OwnerAction
+  expiresAt: string
+}
+
+export interface StartTransferResponse {
+  transfer: OwnershipTransferDto
+  /** Shown once. Give it to the recipient privately (not in the Collabo, not in a link). Only a hash is kept. */
+  acceptanceSecret: string
+}
+
 export interface CreateProjectResponse {
   project: ProjectDto
   members: MemberDto[]
@@ -216,6 +265,124 @@ export interface AdminAuditEntryDto {
   createdAt: string
 }
 
+/** Which messages a Collabo allows. Each member's own consent still decides who actually gets one. */
+export interface NotificationSettingsDto {
+  assignment: boolean
+  upcoming: boolean
+  overdue: boolean
+  /** Tells the owner when a whole task is completed. Off by default. */
+  completion: boolean
+  version: number
+  updatedAt: string
+}
+
+/** A member's own WhatsApp number and where its setup stands. The number itself is never returned, only a masked form. */
+export interface WhatsappStatusDto {
+  /** Whether a code can actually be delivered right now (live sending on, key set, nothing paused). */
+  available: boolean
+  unavailableReason: 'off' | 'dry_run' | 'misconfigured' | 'paused' | null
+  /** none: no verified number. active: verified and consented. opted_out: verified, but messages are off. */
+  state: 'none' | 'active' | 'opted_out'
+  maskedPhone: string | null
+  verifiedAt: string | null
+  consentedAt: string | null
+  optedOutAt: string | null
+  /** A code is waiting to be entered. */
+  pending: {
+    purpose: VerificationPurpose
+    /** Where the code was sent (masked). */
+    maskedTo: string
+    expiresAt: string
+    resendsLeft: number
+    canResendAt: string
+  } | null
+  /** What turning messages on means: shown next to the tick box, stored with the consent. */
+  consent: { version: string; text: string }
+  /** What this Collabo allows to be sent at all. */
+  settings: NotificationSettingsDto
+  /** An administrator has paused messages for this Collabo. */
+  projectPaused: boolean
+}
+
+/** What happened when a code was asked for. `delivery` is the honest state: accepted by the provider is not delivered. */
+export interface StartVerificationResponse {
+  step: 'verify_current' | 'verify_new' | 'verify_removal' | 'verify_reenable' | 'verify'
+  maskedTo: string
+  expiresAt: string
+  resendsLeft: number
+  delivery: 'sent' | 'queued' | 'failed'
+}
+
+export interface AdminContactDto {
+  memberId: string
+  memberName: string
+  isActive: boolean
+  maskedPhone: string
+  verifiedAt: string
+  optedOutAt: string | null
+  consentVersion: string
+}
+
+/** One entry in a member's immutable consent record. */
+export interface ConsentEntryDto {
+  id: number
+  event: ContactEvent
+  consentVersion: string | null
+  maskedPhone: string | null
+  actorType: ActorType
+  reason: string | null
+  createdAt: string
+}
+
+/** One entry in a Collabo's immutable ownership log, as administrators see it. */
+export interface OwnershipHistoryDto {
+  id: number
+  event: OwnershipEvent
+  fromName: string | null
+  toName: string | null
+  actorType: 'member' | 'admin' | 'system'
+  actorName: string | null
+  reason: string | null
+  createdAt: string
+}
+
+export interface AdminOwnershipCandidateDto {
+  memberId: string
+  name: string
+  isActive: boolean
+  createdAt: string
+}
+
+/** A Collabo that needs an administrator's attention before its owner can act. */
+export interface AdminOwnershipQueueItemDto {
+  projectId: string
+  projectName: string
+  projectStatus: ProjectStatus
+  ownershipState: OwnershipState
+  ownerName: string | null
+  activeMembers: number
+  createdAt: string
+  /** A hint only: the earliest member listed. Nothing proves they created the Collabo. */
+  earliestMember: string | null
+  hasPendingSetup: boolean
+}
+
+export interface AdminOwnershipDto extends OwnershipDto {
+  ownerName: string | null
+  credentialSet: boolean
+  pendingSetup: { purpose: SetupGrantPurpose; expiresAt: string; attemptsLeft: number } | null
+  candidates: AdminOwnershipCandidateDto[]
+  history: OwnershipHistoryDto[]
+  transferStatusCounts: Partial<Record<TransferStatus, number>>
+}
+
+/** An administrator issued a single-use setup secret. Shown once. */
+export interface AdminSetupGrantResponse {
+  ownership: AdminOwnershipDto
+  setupSecret: string
+  expiresAt: string
+}
+
 export interface AdminAccountDto {
   id: string
   name: string
@@ -224,4 +391,74 @@ export interface AdminAccountDto {
   twoFactorEnabled: boolean
   mustChangePassword: boolean
   createdAt: string
+}
+
+/* ------------------------------------------------------------------ */
+/* Messaging operations (administrators)                               */
+/* ------------------------------------------------------------------ */
+
+export interface AdminNotificationOverviewDto {
+  /** What the deployment is configured to do. No secret is ever included: only whether each is set. */
+  config: {
+    sendMode: 'off' | 'dry_run' | 'live'
+    apiKeyConfigured: boolean
+    channelConfigured: boolean
+    contactKeyConfigured: boolean
+    cronSecretConfigured: boolean
+    provider: string
+  }
+  platform: {
+    paused: boolean
+    pausedAt: string | null
+    pausedReason: string | null
+    providerHealth: ProviderHealth
+    providerHealthSince: string | null
+    lastErrorCode: string | null
+    lastRequestId: string | null
+    lastSuccessAt: string | null
+  }
+  /** Our own outbox, by local state. */
+  queue: Record<JobStatus, number> & { oldestQueuedAt: string | null }
+  /** What the provider reports for the messages it accepted. */
+  provider: Record<ProviderStatus, number>
+  lastDailyRun: { at: string; summary: Record<string, unknown> | null } | null
+}
+
+export interface AdminJobDto {
+  id: string
+  projectId: string
+  projectName: string
+  memberName: string
+  event: NotificationEvent
+  status: JobStatus
+  providerStatus: ProviderStatus | null
+  attempts: number
+  maxAttempts: number
+  /** It may already have reached the provider, so it can be reconciled but never simply dropped. */
+  maybeSent: boolean
+  destinationMasked: string | null
+  taskTitle: string | null
+  lastErrorCode: string | null
+  providerFailureCode: string | null
+  cancellationReason: string | null
+  targetDate: string | null
+  nextAttemptAt: string
+  createdAt: string
+  submittedAt: string | null
+  finishedAt: string | null
+}
+
+export interface AdminJobDetailDto extends AdminJobDto {
+  providerMessageId: string | null
+  attemptLog: Array<{
+    kind: 'send' | 'status_check'
+    attemptNumber: number
+    httpStatus: number | null
+    outcome: string
+    providerStatus: ProviderStatus | null
+    errorCode: string | null
+    requestId: string | null
+    retryAfterSeconds: number | null
+    at: string
+  }>
 }
