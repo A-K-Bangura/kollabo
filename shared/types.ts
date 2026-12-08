@@ -406,6 +406,8 @@ export interface AdminNotificationOverviewDto {
     contactKeyConfigured: boolean
     cronSecretConfigured: boolean
     provider: string
+    /** Settings that are set but unusable and so are being ignored (names only). */
+    ignoredSettings: string[]
   }
   platform: {
     paused: boolean

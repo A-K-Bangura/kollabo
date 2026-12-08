@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
-import { getEnv, requireContactKey } from '../env.js'
+import { getEnv, keyBytes, requireContactKey } from '../env.js'
 import { ApiError } from '../errors.js'
 
 /**
@@ -18,8 +18,9 @@ interface Key {
 }
 
 function toKey(base64: string): Key {
-  const bytes = Buffer.from(base64, 'base64')
-  return { id: createHash('sha256').update(bytes).digest('hex').slice(0, 8), bytes }
+  const raw = Buffer.from(base64, 'base64')
+  // The id is taken from the configured value, the cipher key from keyBytes (32 bytes, derived if the secret is longer).
+  return { id: createHash('sha256').update(raw).digest('hex').slice(0, 8), bytes: keyBytes(base64) }
 }
 
 function keyring(): { current: Key; previous: Key | null } {

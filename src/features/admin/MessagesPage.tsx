@@ -51,6 +51,11 @@ export function MessagesPage() {
       ) : (
         <div className="flex flex-col gap-6">
           {view!.config.sendMode !== 'live' && <InlineAlert tone="warn">{MODE_TEXT[view!.config.sendMode]}. Set ZIPH_SEND_ENABLED=true only after the checklist in the README.</InlineAlert>}
+          {view!.config.ignoredSettings.length > 0 && (
+            <InlineAlert tone="warn">
+              These settings are set but unusable, so they’re being ignored: {view!.config.ignoredSettings.join(', ')}. Fix them in Vercel → Environment Variables and redeploy.
+            </InlineAlert>
+          )}
           {view!.platform.paused && <InlineAlert tone="warn">Sending is paused{view!.platform.pausedReason ? `: ${view!.platform.pausedReason}` : ''}.</InlineAlert>}
           {view!.platform.providerHealth !== 'ok' && (
             <InlineAlert>

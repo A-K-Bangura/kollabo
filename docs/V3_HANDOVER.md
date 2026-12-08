@@ -24,8 +24,8 @@ stand-in only. With the defaults (`ZIPH_SEND_ENABLED` unset) V3 behaves like V2 
 
 ### Test results (final)
 
-`tsc -b` clean · `oxlint` clean · `npm run build` ok · **`vitest run`: 36 files, 578 tests, all passing**
-(V2 had 22 files / 315 tests; V3 adds 14 files / 263 tests). One early full-suite run showed two
+`tsc -b` clean · `oxlint` clean · `npm run build` ok · **`vitest run`: 37 files, 610 tests, all passing**
+(V2 had 22 files / 315 tests; V3 adds 15 files / 295 tests). One early full-suite run showed two
 failures: one was an over-narrow assertion in a race test (fixed); **the other was not identified and
 did not reproduce in 14 subsequent full runs and 8 solo runs of the concurrency suite**. Treat the
 suite as stable but watch for it. A separate, genuinely flaky V2 test (`session.test.ts`, a signature
@@ -128,14 +128,14 @@ Migrations apply in one transaction; a failure leaves the database as it was.
 
 | Variable | Needed for | Notes |
 | --- | --- | --- |
-| `CONTACT_ENCRYPTION_KEY` | Any WhatsApp feature | `openssl rand -base64 32`. **Permanent**: losing it loses stored numbers. Rotation: new key here, old in `CONTACT_ENCRYPTION_KEY_PREVIOUS`. |
-| `CRON_SECRET` | The daily job and dispatch endpoint | 32+ random characters. Vercel Cron sends it automatically. |
+| `CONTACT_ENCRYPTION_KEY` | Any WhatsApp feature | Base64, 32 bytes or more (`openssl rand -base64 32` or `48`). **Permanent**: losing it loses stored numbers. Rotation: new key here, old in `CONTACT_ENCRYPTION_KEY_PREVIOUS`. |
+| `CRON_SECRET` | The daily job and dispatch endpoint | 16+ random characters. Vercel Cron sends it automatically. |
 | `ZIPH_API_KEY` | Live sending | Server only. |
 | `ZIPH_BASE_URL` | Optional | Default `https://api.ziph.dev`; must be `https`. |
 | `ZIPH_WHATSAPP_CHANNEL_ID` | Optional | Unset = the account's default WhatsApp channel. |
 | `ZIPH_SEND_ENABLED` | The live switch | `false` (default) / `dry-run` / `true`. |
 
-All are optional at deploy time. None use `VITE_`. All distinct values are enforced at start-up. Empty strings count as unset.
+All are optional at deploy time. None use `VITE_`. Empty strings count as unset, and spaces or quotes around a pasted value are forgiven. **A set-but-unusable messaging variable is ignored, never fatal:** it switches off only its own feature (sending is forced off if the base URL, channel or switch is the broken one), is named once in the log, and is listed in Admin → Messages. (An early V3 build validated these together with the core settings, so one bad value, for example a channel id that was not a strict UUID, returned 500 from every route, admin included. Fixed; see `server/env.test.ts`.)
 
 ### Cron
 `vercel.json` registers one cron: `/api/internal/notifications/daily` at **08:00 UTC**, and raises the API function's `maxDuration` to 60 s.
