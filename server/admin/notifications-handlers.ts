@@ -15,6 +15,8 @@ import { runDaily } from '../notifications/daily.js'
 import { cancelQueued } from '../notifications/outbox.js'
 import { dispatchDue, reconcileStatuses } from '../notifications/dispatch.js'
 import { pausePlatform, resumePlatform } from '../notifications/platform.js'
+import { sendMode, testConnection } from '../ziph/transport.js'
+import { getEnv } from '../env.js'
 import { adminUpdateSettings, setProjectPaused } from '../notifications/settings-service.js'
 import { writeAudit } from './audit.js'
 import { adminHandler } from './guard.js'
@@ -214,3 +216,32 @@ function projectPause(paused: boolean) {
 }
 export const pauseProjectHandler = projectPause(true)
 export const resumeProjectHandler = projectPause(false)
+
+/**
+ * "Is the connection to the provider working?" Asks Ziph for a page of one message (the documented list
+ * call) with the CONFIGURED address and key, even while sending is switched off, so credentials can be
+ * proved before any message is risked. It sends nothing and changes no state.
+ */
+export const testConnectionHandler = adminHandler(
+  async (ctx, admin) => {
+    const { reason } = await readJson(ctx.request, optionalReasonBodySchema)
+    const result = await testConnection()
+    await audit(ctx, admin, {
+      action: 'notifications.test_connection',
+      targetType: 'platform',
+      reason,
+      summary: { ok: result.ok, result: result.ok ? 'ok' : result.code },
+    })
+    return json({
+      check: {
+        ok: result.ok,
+        code: result.ok ? null : result.code,
+        http: result.ok ? null : result.http,
+        requestId: result.requestId,
+        provider: new URL(getEnv().ZIPH_BASE_URL).host,
+        sendMode: sendMode(),
+      },
+    })
+  },
+  { transactional: false },
+)

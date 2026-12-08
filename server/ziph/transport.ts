@@ -1,6 +1,6 @@
 import { getEnv, type SendMode } from '../env.js'
 import { ZiphClient } from './client.js'
-import type { MessageTransport, SendOutcome, StatusOutcome } from './types.js'
+import type { ConnectionCheck, MessageTransport, SendOutcome, StatusOutcome } from './types.js'
 
 /**
  * A transport that sends nothing: the whole pipeline (outbox, leases, retries, status checks) can
@@ -80,4 +80,14 @@ export function configuredChannelId(): string | null {
 export function canDeliverCodes(): boolean {
   const choice = selectTransport()
   return choice.ok && choice.transport.mode === 'live'
+}
+
+/**
+ * Checks the provider connection from the CONFIGURED address and key, whatever the send switch says (so
+ * credentials can be proved before sending is ever switched on). Sends nothing.
+ */
+export async function testConnection(): Promise<ConnectionCheck> {
+  const env = getEnv()
+  if (!env.ZIPH_API_KEY) return { ok: false, code: 'NO_API_KEY', http: null, health: null, requestId: null }
+  return new ZiphClient({ apiKey: env.ZIPH_API_KEY, baseUrl: env.ZIPH_BASE_URL }).checkConnection()
 }

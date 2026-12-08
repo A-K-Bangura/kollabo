@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { PROVIDER_STATUSES, type ProviderHealth, type ProviderStatus } from '../../shared/constants.js'
-import type { SendOutcome, StatusEvent, StatusOutcome } from './types.js'
+import type { ConnectionCheck, SendOutcome, StatusEvent, StatusOutcome } from './types.js'
 
 export interface ZiphConfig {
   apiKey: string
@@ -130,6 +130,39 @@ function classifyFailure(status: number, rawCode: string, headers: Headers, requ
   return { kind: 'retry', http: status, code, uncertain: true, retryAfterSeconds: retryAfter(headers), requestId }
 }
 
+/**
+ * What a failed `fetch` (no HTTP response at all) was, as a safe category. Only error names, Node's
+ * error codes and a fixed set of phrases are looked at; no message text is ever stored or shown, because
+ * it can contain the address or a header.
+ *
+ *  `uncertain` says whether the request may have reached the provider: a name that would not resolve, a
+ *  refused connection or a failed TLS handshake never got there; a timeout or a reset connection might have.
+ *  `misconfigured` means our own setup is at fault (a wrong address that redirects, a header that cannot
+ *  be sent), so retrying cannot help until someone fixes it.
+ */
+export function describeNetworkFailure(error: unknown): { code: string; uncertain: boolean; misconfigured: boolean } {
+  const err = error as { name?: unknown; message?: unknown; cause?: { code?: unknown; message?: unknown } } | null
+  const name = typeof err?.name === 'string' ? err.name : ''
+  const message = typeof err?.message === 'string' ? err.message : ''
+  const causeCode = typeof err?.cause?.code === 'string' ? err.cause.code : ''
+  const causeMessage = typeof err?.cause?.message === 'string' ? err.cause.message : ''
+
+  if (name === 'TimeoutError' || name === 'AbortError') return { code: 'NETWORK_TIMEOUT', uncertain: true, misconfigured: false }
+  if (/unexpected redirect/i.test(causeMessage)) return { code: 'NETWORK_REDIRECT', uncertain: false, misconfigured: true }
+  // Thrown before anything is sent: a header value that cannot be put on the wire (a curly quote or hidden character in the key).
+  if (name === 'TypeError' && !err?.cause && /ByteString|header/i.test(message)) {
+    return { code: 'REQUEST_HEADER_INVALID', uncertain: false, misconfigured: true }
+  }
+  if (causeCode === 'ENOTFOUND' || causeCode === 'EAI_AGAIN') return { code: 'NETWORK_DNS', uncertain: false, misconfigured: false }
+  if (causeCode === 'ECONNREFUSED') return { code: 'NETWORK_REFUSED', uncertain: false, misconfigured: false }
+  if (/CERT|TLS|SSL|UNABLE_TO_VERIFY/i.test(causeCode)) return { code: 'NETWORK_TLS', uncertain: false, misconfigured: false }
+  if (/TIMEOUT|ETIMEDOUT/i.test(causeCode)) return { code: 'NETWORK_TIMEOUT', uncertain: true, misconfigured: false }
+  if (causeCode === 'ECONNRESET' || causeCode === 'EPIPE' || causeCode === 'UND_ERR_SOCKET') {
+    return { code: 'NETWORK_RESET', uncertain: true, misconfigured: false }
+  }
+  return { code: 'NETWORK_ERROR', uncertain: true, misconfigured: false }
+}
+
 async function readJson(response: Response): Promise<unknown> {
   try {
     return await response.json()
@@ -191,9 +224,18 @@ export class ZiphClient {
     let response: Response
     try {
       response = await this.request('POST', '/v1/messages', input)
-    } catch {
-      // A timeout or a dropped connection after the request left: the message may have been accepted.
-      return { kind: 'retry', http: null, code: 'NETWORK_ERROR', uncertain: true, retryAfterSeconds: null, requestId: null }
+    } catch (error) {
+      const failure = describeNetworkFailure(error)
+      // Our own setup is wrong (an address that redirects, a key that cannot be sent): hold everything until it is fixed.
+      if (failure.misconfigured) {
+        return { kind: 'paused', http: null, code: failure.code, health: 'misconfigured', requestId: null }
+      }
+      // Otherwise try again with the same key. Whether the message may already be out depends on how far it got.
+      return { kind: 'retry', http: null, code: failure.code, uncertain: failure.uncertain, retryAfterSeconds: null, requestId: null }
+    }
+    // A redirect that was not followed means the address is wrong: nothing was processed.
+    if (response.status >= 300 && response.status < 400) {
+      return { kind: 'paused', http: response.status, code: 'NETWORK_REDIRECT', health: 'misconfigured', requestId: null }
     }
 
     const body = await readJson(response)
@@ -225,8 +267,10 @@ export class ZiphClient {
     let response: Response
     try {
       response = await this.request('GET', `/v1/messages/${encodeURIComponent(providerMessageId)}`)
-    } catch {
-      return { kind: 'retry', http: null, code: 'NETWORK_ERROR', retryAfterSeconds: null, requestId: null }
+    } catch (error) {
+      const failure = describeNetworkFailure(error)
+      if (failure.misconfigured) return { kind: 'paused', http: null, code: failure.code, health: 'misconfigured', requestId: null }
+      return { kind: 'retry', http: null, code: failure.code, retryAfterSeconds: null, requestId: null }
     }
 
     const body = await readJson(response)
@@ -258,5 +302,29 @@ export class ZiphClient {
     const health = pausedHealth(response.status, code)
     if (health && code !== 'NOT_FOUND') return { kind: 'paused', http: response.status, code, health, requestId }
     return { kind: 'retry', http: response.status, code: code || 'UNEXPECTED_RESPONSE', retryAfterSeconds: retryAfter(response.headers), requestId }
+  }
+
+  /**
+   * Asks the provider whether our key and address work, WITHOUT sending anything: the documented list
+   * call with a page of one. Used by the administrators' "Test connection" button, so a problem can be
+   * told apart (wrong address, bad key, expired plan, provider down) before any message is risked.
+   */
+  async checkConnection(): Promise<ConnectionCheck> {
+    let response: Response
+    try {
+      response = await this.request('GET', '/v1/messages?limit=1')
+    } catch (error) {
+      const failure = describeNetworkFailure(error)
+      return { ok: false, code: failure.code, http: null, health: failure.misconfigured ? 'misconfigured' : null, requestId: null }
+    }
+    const body = await readJson(response)
+    const requestId = requestIdOf(body)
+    if (response.status === 200) return { ok: true, requestId }
+    if (response.status >= 300 && response.status < 400) {
+      return { ok: false, code: 'NETWORK_REDIRECT', http: response.status, health: 'misconfigured', requestId }
+    }
+    const failure = errorSchema.safeParse(body)
+    const code = (failure.success ? failure.data.error.code : '') || `HTTP_${response.status}`
+    return { ok: false, code, http: response.status, health: pausedHealth(response.status, code), requestId }
   }
 }

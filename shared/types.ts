@@ -426,6 +426,18 @@ export interface AdminNotificationOverviewDto {
   lastDailyRun: { at: string; summary: Record<string, unknown> | null } | null
 }
 
+/** What a connection test found. It sends no message, and never includes the key or the address. */
+export interface AdminConnectionCheckDto {
+  ok: boolean
+  /** A Ziph error code or one of Collabo's (`NETWORK_DNS`, `NO_API_KEY`...). Null when ok. */
+  code: string | null
+  http: number | null
+  requestId: string | null
+  /** Where Collabo is sending to (the host only). */
+  provider: string
+  sendMode: 'off' | 'dry_run' | 'live'
+}
+
 export interface AdminJobDto {
   id: string
   projectId: string

@@ -1,5 +1,5 @@
 import { eq, sql } from 'drizzle-orm'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiErrorBody } from '../../shared/errors.js'
 import type {
   AdminAuditEntryDto,
@@ -16,6 +16,7 @@ import { createCollabo, createTask, TestClient, type Collabo } from '../test/cli
 import { contactRow, seedContact } from '../test/contacts.js'
 import { createTestDatabase, type TestDatabase } from '../test/database.js'
 import { installFakeProvider, outcomes } from '../test/provider.js'
+import { resetEnvCache } from '../env.js'
 import { overrideTransport } from '../ziph/transport.js'
 
 let database: TestDatabase
@@ -284,6 +285,79 @@ describe('the time zone reminders are dated in', () => {
     const audit = await admin.get<Paged<AdminAuditEntryDto>>(`/api/admin/projects/${collabo.projectId}/audit`)
     expect(audit.body.items[0]).toMatchObject({ action: 'project.timezone', reason: 'They are based in London', summary: { from: 'Africa/Freetown', to: 'Europe/London' } })
     expect((await new TestClient().put(path, { body: { timezone: 'UTC', reason: 'No session' } })).status).toBe(401)
+  })
+})
+
+describe('testing the connection', () => {
+  const originalFetch = globalThis.fetch
+  const keep = { ...process.env }
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+    for (const key of Object.keys(process.env)) if (!(key in keep)) delete process.env[key]
+    Object.assign(process.env, keep)
+    resetEnvCache()
+    vi.restoreAllMocks()
+  })
+  const configure = (values: Record<string, string>) => {
+    Object.assign(process.env, values)
+    resetEnvCache()
+  }
+  const test = () => admin.post<{ check: { ok: boolean; code: string | null; http: number | null; provider: string; sendMode: string } }>('/api/admin/notifications/test-connection', { body: {} })
+
+  it('says a key is missing, without calling anyone', async () => {
+    const fetchSpy = vi.fn()
+    globalThis.fetch = fetchSpy as never
+    delete process.env.ZIPH_API_KEY
+    resetEnvCache()
+    const result = await test()
+    expect(result.body.check).toMatchObject({ ok: false, code: 'NO_API_KEY' })
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('proves a working key even while sending is switched off, and sends no message', async () => {
+    configure({ ZIPH_API_KEY: 'a-perfectly-good-key', ZIPH_SEND_ENABLED: 'false' })
+    const calls: Array<{ url: string; method: string }> = []
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      calls.push({ url: String(url), method: init?.method ?? 'GET' })
+      return new Response(JSON.stringify({ data: { messages: [], next_cursor: null }, meta: { request_id: 'r1' } }), { status: 200 })
+    }) as never
+    const result = await test()
+    expect(result.body.check).toMatchObject({ ok: true, code: null, provider: 'api.ziph.dev', sendMode: 'off' })
+    expect(calls).toEqual([{ url: 'https://api.ziph.dev/v1/messages?limit=1', method: 'GET' }]) // one read, never a POST
+  })
+
+  it('names a rejected key, an expired plan and an unreachable address as different problems', async () => {
+    configure({ ZIPH_API_KEY: 'a-perfectly-good-key' })
+    const answer = (status: number, code: string) =>
+      (globalThis.fetch = (async () => new Response(JSON.stringify({ data: null, error: { code, message: 'x' }, meta: {} }), { status })) as never)
+    answer(401, 'AUTH_REQUIRED')
+    expect((await test()).body.check).toMatchObject({ ok: false, code: 'AUTH_REQUIRED', http: 401 })
+    answer(402, 'PLAN_EXPIRED')
+    expect((await test()).body.check).toMatchObject({ ok: false, code: 'PLAN_EXPIRED', http: 402 })
+    globalThis.fetch = (async () => {
+      throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } })
+    }) as never
+    expect((await test()).body.check).toMatchObject({ ok: false, code: 'NETWORK_DNS', http: null })
+  })
+
+  it('never returns the key or the full address, and is audited', async () => {
+    configure({ ZIPH_API_KEY: 'a-very-secret-key-value', ZIPH_BASE_URL: 'https://staging-ziph.example.com/some/path' })
+    globalThis.fetch = (async () => new Response('{}', { status: 500 })) as never
+    const result = await test()
+    const text = JSON.stringify(result.body)
+    expect(text).not.toContain('a-very-secret-key-value')
+    expect(text).not.toContain('/some/path')
+    expect(result.body.check.provider).toBe('staging-ziph.example.com')
+    const audit = await admin.get<Paged<AdminAuditEntryDto>>('/api/admin/audit?action=notifications.test_connection')
+    expect(audit.body.items[0]).toMatchObject({ adminName: 'Ada Admin', summary: { ok: false } })
+    expect(JSON.stringify(audit.body)).not.toContain('a-very-secret-key-value')
+  })
+
+  it('is not available to project members or signed-out clients', async () => {
+    const collabo = await createCollabo()
+    for (const client of [collabo.client, new TestClient()]) {
+      expect((await client.post('/api/admin/notifications/test-connection', { body: {} })).status).toBe(401)
+    }
   })
 })
 
