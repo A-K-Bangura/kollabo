@@ -31,6 +31,7 @@ function configSummary(): AdminNotificationOverviewDto['config'] {
     contactKeyConfigured: Boolean(env.CONTACT_ENCRYPTION_KEY),
     cronSecretConfigured: Boolean(env.CRON_SECRET),
     provider: new URL(env.ZIPH_BASE_URL).host,
+    ignoredSettings: env.ignoredSettings,
   }
 }
 

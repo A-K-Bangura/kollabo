@@ -88,18 +88,18 @@ Copy `.env.example` to `.env` (git-ignored). Real values are never committed.
 | `SESSION_SECRET` | yes | 32+ random characters. Signs the project session cookie. |
 | `ACCESS_CODE_PEPPER` | yes | 32+ random characters, different from `SESSION_SECRET`. Keys the hash of access codes. **Treat it as permanent:** changing it invalidates every existing access code. |
 | `ADMIN_AUTH_SECRET` | **new, optional** | 32+ random characters, different from the other two. Signs administrator sessions and encrypts their authenticator secrets. Without it `/admin` answers `503 ADMIN_NOT_CONFIGURED` and everything else works as before. |
-| `CONTACT_ENCRYPTION_KEY` | **V3, optional** | 32 random bytes, base64 (`openssl rand -base64 32`). Encrypts stored WhatsApp numbers and message bodies (AES-256-GCM). **Permanent:** losing it makes stored numbers unreadable. Without it, WhatsApp setup answers `503` and everything else works. `CONTACT_ENCRYPTION_KEY_PREVIOUS` holds the old key during a rotation. |
+| `CONTACT_ENCRYPTION_KEY` | **V3, optional** | Base64, **32 bytes or more** (`openssl rand -base64 32` or `-base64 48` both work). Encrypts stored WhatsApp numbers and message bodies (AES-256-GCM). **Permanent:** losing it makes stored numbers unreadable. Without it, WhatsApp setup answers `503` and everything else works. `CONTACT_ENCRYPTION_KEY_PREVIOUS` holds the old key during a rotation. |
 | `ZIPH_API_KEY` | **V3, optional** | Ziph API key (server only, never `VITE_`). |
 | `ZIPH_BASE_URL` | V3, optional | Defaults to `https://api.ziph.dev`. Must be `https://`. |
-| `ZIPH_WHATSAPP_CHANNEL_ID` | V3, optional | A channel UUID. Unset uses the account's default WhatsApp channel. |
+| `ZIPH_WHATSAPP_CHANNEL_ID` | V3, optional | The channel's id (a UUID, from the Ziph dashboard). Unset uses the account's default WhatsApp channel. |
 | `ZIPH_SEND_ENABLED` | V3, optional | **The only way a message leaves the server.** `false` (default): nothing is sent or dispatched, messages stay queued and expire. `dry-run`: the whole pipeline runs against a mock that sends nothing. `true`: live. |
-| `CRON_SECRET` | V3, optional | 32+ random characters. Protects the scheduled endpoints; Vercel Cron sends it as `Authorization: Bearer …`. Without it the cron endpoints answer `401`. |
+| `CRON_SECRET` | V3, optional | 16+ random characters (Vercel's own minimum). Protects the scheduled endpoints; Vercel Cron sends it as `Authorization: Bearer …`. Without it the cron endpoints answer `401`. |
 
 ```bash
 openssl rand -base64 48     # run once per secret
 ```
 
-None use the `VITE_` prefix (which would bundle them into the browser). The server validates them at first use; if any is missing, weak or duplicated it answers `500` with a generic message and logs only the *names* of the offending variables.
+None use the `VITE_` prefix (which would bundle them into the browser). The server validates them at first use. If a **core** variable (`DATABASE_URL`, `SESSION_SECRET`, `ACCESS_CODE_PEPPER`, `ADMIN_AUTH_SECRET`) is missing, weak or duplicated it answers `500` with a generic message and logs only the *names* of the offending variables. The **optional V3 messaging variables never do that**: one that is set but unusable is ignored (its feature stays off, and sending is forced off if the destination or channel is the broken one), the log names it once, and **Admin → Messages** lists it. Spaces or quotes pasted around a value are forgiven.
 
 ## Database and migrations
 
@@ -410,6 +410,8 @@ The browser flows (multi-assignee creation, notes and a note conflict, ANY compl
 
 - **`500 SERVER_ERROR` on every API call:** open the function logs. A configuration problem logs `Invalid server environment: …` naming the variables. A database problem logs only the error name and Postgres code.
 - **Every nested API call is a 404 (`/api/admin/me`, member removal, task history) while `/api/tasks` works:** the rewrite in `vercel.json` isn't being applied (or an old deployment is live). After deploying, `curl -i https://<your-site>/api/admin/me` should return JSON (`401 ADMIN_REQUIRED`, or `503` without `ADMIN_AUTH_SECRET`), never an HTML 404.
+- **`500` on `/api/session` right after deploying V3, with the log line `DATABASE SCHEMA IS BEHIND THIS DEPLOYMENT`:** the migrations were not run on that database. Run `npm run db:migrate` against it (V3 code needs the new columns for every project query), then `npm run db:v3:verify`.
+- **Messages say "unusable settings" in Admin → Messages:** a WhatsApp variable is set but invalid (named there). Fix it in Vercel → Environment Variables and **redeploy** (changes only apply to new deployments).
 - **`/admin` says administration isn't set up:** `ADMIN_AUTH_SECRET` is missing on that deployment.
 - **Can't enter a code that should work:** check you ran `npm run db:migrate` on *that* database and that `ACCESS_CODE_PEPPER` matches the value the project was created with. `423` means an administrator suspended it.
 - **Locked out after typos:** wait for the `Retry-After` period (≤ 15 minutes).

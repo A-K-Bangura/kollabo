@@ -176,6 +176,17 @@ export function errorResponse(error: unknown, request: Request): Response {
     return json(body, { status: error.status, headers })
   }
 
+  // Postgres says a column or table the application expects is missing: the database has not been
+  // migrated to this version of the app. Say so loudly (the one fix is to run the migrations), but
+  // only in the log: clients get the same generic 500 as for any other failure.
+  const code = pgErrorCode(error)
+  if (code === '42703' || code === '42P01') {
+    console.error('[api] DATABASE SCHEMA IS BEHIND THIS DEPLOYMENT: run `npm run db:migrate` against this database', {
+      pgCode: code,
+      path: new URL(request.url).pathname,
+    })
+  }
+
   // Unexpected failure. Log a safe summary only: driver errors can embed query
   // text and bound values (names, hashes), and none of that may reach logs or clients.
   console.error('[api] unhandled error', {
