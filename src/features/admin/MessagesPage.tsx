@@ -1,5 +1,6 @@
 import { JOB_STATUSES } from '@shared/constants'
-import type { AdminJobDto } from '@shared/types'
+import { explainProviderCode } from '@shared/provider-errors'
+import type { AdminConnectionCheckDto, AdminJobDto } from '@shared/types'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { format, parseISO } from 'date-fns'
 import { useState } from 'react'
@@ -21,7 +22,7 @@ const HEALTH_TEXT: Record<string, string> = {
   plan_expired: 'The provider says the WhatsApp plan has expired. Renew it, then resume.',
   channel_disconnected: 'The WhatsApp channel is disconnected. Reconnect a device in the Ziph dashboard, then resume.',
   quota_exhausted: 'The WhatsApp message allowance is used up. Add allowance, then resume.',
-  misconfigured: 'The provider could not find the configured channel. Check ZIPH_WHATSAPP_CHANNEL_ID.',
+  misconfigured: 'Collabo cannot talk to the provider with its current settings (see the last error). Fix the setting and redeploy, then resume.',
 }
 const MODE_TEXT = { off: 'Off: nothing is sent', dry_run: 'Dry run: nothing leaves the server', live: 'Live' } as const
 
@@ -36,6 +37,8 @@ export function MessagesPage() {
     placeholderData: keepPreviousData,
   })
   const [action, setAction] = useState<Action>(null)
+  const [testing, setTesting] = useState(false)
+  const [check, setCheck] = useState<AdminConnectionCheckDto | null>(null)
   const refreshAll = () => Promise.all([queryClient.invalidateQueries({ queryKey: adminKeys.notifications }), queryClient.invalidateQueries({ queryKey: adminKeys.jobs })])
 
   const view = overview.data
@@ -60,6 +63,7 @@ export function MessagesPage() {
           {view!.platform.providerHealth !== 'ok' && (
             <InlineAlert>
               {HEALTH_TEXT[view!.platform.providerHealth]} Last error {view!.platform.lastErrorCode ?? '—'}{view!.platform.lastRequestId ? ` (request ${view!.platform.lastRequestId})` : ''}.
+              {explainProviderCode(view!.platform.lastErrorCode) ? ` ${explainProviderCode(view!.platform.lastErrorCode)}` : ''}
             </InlineAlert>
           )}
 
@@ -80,7 +84,34 @@ export function MessagesPage() {
             )}
             <Button variant="secondary" onClick={() => setAction({ kind: 'dispatch' })}>Send what’s due now</Button>
             <Button variant="secondary" onClick={() => setAction({ kind: 'daily' })}>Run the daily job now</Button>
+            <Button
+              variant="secondary"
+              loading={testing}
+              onClick={() => {
+                setTesting(true)
+                setCheck(null)
+                adminApi
+                  .testConnection()
+                  .then(setCheck)
+                  .catch((error: Error) => toast.error(error.message))
+                  .finally(() => setTesting(false))
+              }}
+            >
+              Test the connection
+            </Button>
           </section>
+          {check && (
+            check.ok ? (
+              <p role="status" className="rounded-xl bg-success-soft p-3.5 text-[15px] text-success">
+                Connected to {check.provider}: the key was accepted. Nothing was sent.{check.sendMode !== 'live' ? ' Sending itself is still switched off.' : ''}
+              </p>
+            ) : (
+              <InlineAlert>
+                The connection to {check.provider} is not working: {check.code}
+                {check.http ? ` (HTTP ${check.http})` : ''}. {explainProviderCode(check.code) ?? 'No further detail is available.'} Nothing was sent.
+              </InlineAlert>
+            )
+          )}
           <p className="text-sm text-muted">
             Last daily run: {view!.lastDailyRun ? format(parseISO(view!.lastDailyRun.at), 'MMM d, h:mm a') : 'never'} · provider {view!.config.provider} · key {view!.config.apiKeyConfigured ? 'set' : 'not set'} · channel {view!.config.channelConfigured ? 'set' : 'default'} · cron secret {view!.config.cronSecretConfigured ? 'set' : 'not set'}
           </p>
@@ -110,6 +141,7 @@ export function MessagesPage() {
                       {job.lastErrorCode ? ` · ${job.lastErrorCode}` : ''}{job.cancellationReason ? ` · ${job.cancellationReason}` : ''}
                       {` · ${job.destinationMasked ?? 'no number yet'} · ${job.attempts}/${job.maxAttempts} tries · ${format(parseISO(job.createdAt), 'MMM d, h:mm a')}`}
                     </span>
+                    {explainProviderCode(job.lastErrorCode) && <span className="text-sm text-muted">{explainProviderCode(job.lastErrorCode)}</span>}
                     <span className="flex gap-2">
                       {(job.status === 'failed' || job.status === 'uncertain') && (
                         <Button size="sm" variant="secondary" onClick={() => setAction({ kind: 'retry', job })}>Retry safely</Button>

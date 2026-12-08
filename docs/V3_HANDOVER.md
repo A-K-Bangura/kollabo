@@ -24,8 +24,8 @@ stand-in only. With the defaults (`ZIPH_SEND_ENABLED` unset) V3 behaves like V2 
 
 ### Test results (final)
 
-`tsc -b` clean · `oxlint` clean · `npm run build` ok · **`vitest run`: 37 files, 610 tests, all passing**
-(V2 had 22 files / 315 tests; V3 adds 15 files / 295 tests). One early full-suite run showed two
+`tsc -b` clean · `oxlint` clean · `npm run build` ok · **`vitest run`: 38 files, 626 tests, all passing**
+(V2 had 22 files / 315 tests; V3 adds 16 files / 311 tests). One early full-suite run showed two
 failures: one was an over-narrow assertion in a race test (fixed); **the other was not identified and
 did not reproduce in 14 subsequent full runs and 8 solo runs of the concurrency suite**. Treat the
 suite as stable but watch for it. A separate, genuinely flaky V2 test (`session.test.ts`, a signature
@@ -157,7 +157,7 @@ sending**, the per-Collabo pause, and `ZIPH_SEND_ENABLED=false`.
 Do these in order. Stop at the first thing that does not match.
 
 1. **Back up** (Neon branch) and **rehearse the migration** there (section 4). Run `db:v3:verify`.
-2. Deploy with the new env vars set but `ZIPH_SEND_ENABLED` **unset**. Confirm: the app works; `/api/internal/notifications/daily` returns `401` without the secret and `200` with it; Admin → Messages says "Off: nothing is sent".
+2. Deploy with the new env vars set but `ZIPH_SEND_ENABLED` **unset**. Then open **Admin → Messages → Test the connection**: it proves the key and address work (one read, nothing sent) even while sending is off. Confirm: the app works; `/api/internal/notifications/daily` returns `401` without the secret and `200` with it; Admin → Messages says "Off: nothing is sent".
 3. **Resolve the legacy owners** (section 4) at least for the Collabos you will test with.
 4. **Ziph account:** active WhatsApp trial/plan with allowance; a connected channel; an API key. Create the key in the Ziph dashboard and set `ZIPH_API_KEY` (+ `ZIPH_WHATSAPP_CHANNEL_ID` if not default).
 5. **Compare the live API docs (https://ziph.dev/docs/api) with `docs/ziph-api-reference.md`.** Any difference must be resolved before changing the adapter.

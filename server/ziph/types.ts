@@ -25,7 +25,7 @@ export type SendOutcome =
       requestId: string | null
     }
   /** Nothing can be sent until someone fixes the account: wrong key, no plan, channel disconnected, no allowance. */
-  | { kind: 'paused'; http: number; code: string; health: Exclude<ProviderHealth, 'ok'>; requestId: string | null }
+  | { kind: 'paused'; http: number | null; code: string; health: Exclude<ProviderHealth, 'ok'>; requestId: string | null }
   /** The same Idempotency-Key was used for different content: a bug in Collabo. Stop and alert. */
   | { kind: 'conflict'; http: number; code: string; requestId: string | null }
   /**
@@ -56,8 +56,20 @@ export type StatusOutcome =
       requestId: string | null
     }
   | { kind: 'not_found'; requestId: string | null }
-  | { kind: 'paused'; http: number; code: string; health: Exclude<ProviderHealth, 'ok'>; requestId: string | null }
+  | { kind: 'paused'; http: number | null; code: string; health: Exclude<ProviderHealth, 'ok'>; requestId: string | null }
   | { kind: 'retry'; http: number | null; code: string; retryAfterSeconds: number | null; requestId: string | null }
+
+/** The result of asking the provider whether our credentials and address work, without sending anything. */
+export type ConnectionCheck =
+  | { ok: true; requestId: string | null }
+  | {
+      ok: false
+      /** A provider error code (`AUTH_REQUIRED`) or one of ours (`NETWORK_DNS`, `NO_API_KEY`). Never message text. */
+      code: string
+      http: number | null
+      health: Exclude<ProviderHealth, 'ok'> | null
+      requestId: string | null
+    }
 
 /** What the dispatcher needs from a messaging provider. Ziph is the only real one; tests and dry runs provide others. */
 export interface MessageTransport {

@@ -1,5 +1,6 @@
 import type {
   AdminAccountDto,
+  AdminConnectionCheckDto,
   AdminContactDto,
   AdminJobDetailDto,
   AdminJobDto,
@@ -146,6 +147,8 @@ export const adminApi = {
     request<{ overview: AdminNotificationOverviewDto }>('POST', '/api/admin/notifications/pause', { body: { reason } }),
   resumeMessaging: (reason?: string) =>
     request<{ overview: AdminNotificationOverviewDto }>('POST', '/api/admin/notifications/resume', { body: reason ? { reason } : {} }),
+  testConnection: () =>
+    request<{ check: AdminConnectionCheckDto }>('POST', '/api/admin/notifications/test-connection', { body: {} }).then((r) => r.check),
   runDaily: (reason: string) =>
     request<{ daily: Record<string, unknown> }>('POST', '/api/admin/notifications/run-daily', { body: { reason } }),
   dispatchNow: (reason: string) =>
