@@ -54,3 +54,27 @@ describe.skipIf(!available)('docs/V3_ROLLBACK.sql', () => {
     expect(projects.rows).toEqual([{ ownership_state: 'unresolved' }]) // back in the admin queue, as a legacy Collabo would be
   })
 })
+
+describe.skipIf(!available)('docs/V3_1_ROLLBACK.sql', () => {
+  it('removes only the resources table, leaves V3 and its data alone, and lets the migration run again', async () => {
+    const team = await createCollabo({ name: 'Keeps its V3', memberNames: ['Mariama'] })
+    await createTask(team.client, { title: 'Still here', assigneeIds: [team.member('Mariama').id] })
+    const added = await team.client.post('/api/resources', { body: { title: 'Handbook', url: 'https://example.com/handbook' } })
+    expect(added.status).toBe(201)
+    expect(await tablesNamed('^project_resources$')).toEqual(['project_resources'])
+    const journalBefore = (await server.pool.query<{ n: number }>(`select count(*)::int as n from drizzle.__drizzle_migrations`)).rows[0]!.n
+
+    const sql = readFileSync(path.resolve(import.meta.dirname, '../../docs/V3_1_ROLLBACK.sql'), 'utf8')
+    await server.pool.query(sql)
+
+    expect(await tablesNamed('^project_resources$')).toEqual([])
+    // V3 is intact: ownership, messaging, tasks.
+    expect((await tablesNamed('^(owner_|ownership_|notification_|member_whatsapp|member_phone|project_owner|project_notification)')).length).toBeGreaterThanOrEqual(12)
+    expect((await server.pool.query(`select count(*)::int as n from tasks where title = 'Still here'`)).rows[0]).toEqual({ n: 1 })
+    expect((await server.pool.query<{ n: number }>(`select count(*)::int as n from drizzle.__drizzle_migrations`)).rows[0]!.n).toBe(journalBefore - 1)
+
+    await migrate(server.db as never, { migrationsFolder: path.resolve(import.meta.dirname, 'migrations') })
+    expect(await tablesNamed('^project_resources$')).toEqual(['project_resources'])
+    expect((await server.pool.query(`select count(*)::int as n from project_resources`)).rows[0]).toEqual({ n: 0 })
+  })
+})

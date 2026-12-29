@@ -521,6 +521,66 @@ export const taskActivity = pgTable(
   ],
 )
 
+/* -------------------------------------------------------------------------- */
+/* Project resources (V3.1)                                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Links a Collabo keeps for itself: documents, folders, communities, tools. Collabo stores the address
+ * and a few words about it and never fetches it or hosts the thing it points to.
+ *
+ * Attribution follows tasks: the person who added or last changed a resource is exactly one of a member
+ * or an administrator. Members are never hard-deleted, so the creator of a resource stays known after
+ * they are deactivated, and the composite keys make it impossible to attribute a row to a member of
+ * another Collabo even if application code had a bug.
+ */
+export const projectResources = pgTable(
+  'project_resources',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    /** An absolute http(s) address, in the browser's normalised form. Validated on the way in and again before it becomes a link. */
+    url: text('url').notNull(),
+    description: text('description'),
+
+    createdByMemberId: uuid('created_by_member_id'),
+    createdByAdminId: text('created_by_admin_id').references(() => adminUsers.id),
+    createdAt: createdAt(),
+    updatedByMemberId: uuid('updated_by_member_id'),
+    updatedByAdminId: text('updated_by_admin_id').references(() => adminUsers.id),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Increases on every change. An edit must present the version it was made from. */
+    version: integer('version').notNull().default(1),
+  },
+  (table) => [
+    foreignKey({
+      name: 'project_resources_created_by_fk',
+      columns: [table.createdByMemberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    foreignKey({
+      name: 'project_resources_updated_by_fk',
+      columns: [table.updatedByMemberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    check(
+      'project_resources_created_by_actor',
+      sql`(${table.createdByMemberId} is not null) <> (${table.createdByAdminId} is not null)`,
+    ),
+    check(
+      'project_resources_updated_by_actor',
+      sql`(${table.updatedByMemberId} is not null) <> (${table.updatedByAdminId} is not null)`,
+    ),
+    check('project_resources_title_present', sql`char_length(btrim(${table.title})) > 0`),
+    // Defence in depth: the application only stores http(s) addresses, and so does the database.
+    check('project_resources_url_http', sql`${table.url} ~* '^https?://[^[:space:]]+$' and char_length(${table.url}) <= 2048`),
+    index('project_resources_project_created_idx').on(table.projectId, table.createdAt),
+  ],
+)
+
 /**
  * Append-only record of privileged admin actions (triggers reject UPDATE and
  * DELETE). `summary` holds a small before/after description and never secrets

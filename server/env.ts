@@ -37,6 +37,11 @@ export interface Env extends z.infer<typeof coreSchema> {
   ZIPH_WHATSAPP_CHANNEL_ID: string | undefined
   /** The only way a message can leave the server. See `ZIPH_SEND_ENABLED` in .env.example. */
   ZIPH_SEND_ENABLED: SendMode
+  /**
+   * The website's public address (scheme and host only), added to every WhatsApp message so people can come
+   * straight back. Undefined when unset or unusable; sending is then held (see notifications/app-link.ts).
+   */
+  APP_BASE_URL: string | undefined
   /** Protects the cron endpoints (`Authorization: Bearer <value>`). */
   CRON_SECRET: string | undefined
   /** Base64, 32 bytes or more. Encrypts stored WhatsApp numbers and message bodies. */
@@ -65,6 +70,27 @@ function isUsableKey(value: string): boolean {
 }
 
 const httpsOrLocalhost = (value: string) => /^https:\/\//.test(value) || /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(value)
+
+/**
+ * The address that goes into messages: just the site (scheme, host and an optional port), never a path,
+ * a query, a fragment or a password. That leaves no room to put a code, a token or a secret in it.
+ * `https` only, except `http://localhost` for local development. Returns the clean form, or null.
+ */
+export function normalizeAppBaseUrl(value: string): string | null {
+  // Whitespace, control characters, `?` and `#` have no place in a bare website address.
+  // eslint-disable-next-line no-control-regex
+  if (value.length > 200 || /[\s\u0000-\u001F\u007F-\u009F?#]/.test(value)) return null
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return null
+  }
+  const local = url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')
+  if (url.protocol !== 'https:' && !local) return null
+  if (url.hostname === '' || url.username !== '' || url.password !== '' || url.pathname !== '/') return null
+  return url.origin
+}
 
 /**
  * The messaging settings (V3). Each is judged on its own: a usable one is used, an unset one takes
@@ -104,6 +130,13 @@ function readMessaging(core: z.infer<typeof coreSchema>): Omit<Env, keyof z.infe
   // Any 8-4-4-4-12 hex id: the provider is the judge of which channel exists, not a strict RFC 4122 check here.
   const channel = read('ZIPH_WHATSAPP_CHANNEL_ID', z.guid())
   const requested = read('ZIPH_SEND_ENABLED', z.enum(['true', 'false', 'dry-run']))
+  const appUrl = read(
+    'APP_BASE_URL',
+    z
+      .string()
+      .refine((value) => normalizeAppBaseUrl(value) !== null)
+      .transform((value) => normalizeAppBaseUrl(value)!),
+  )
   const sendIsBroken =
     ignored.includes('ZIPH_BASE_URL') || ignored.includes('ZIPH_WHATSAPP_CHANNEL_ID') || ignored.includes('ZIPH_SEND_ENABLED')
 
@@ -113,6 +146,7 @@ function readMessaging(core: z.infer<typeof coreSchema>): Omit<Env, keyof z.infe
     ZIPH_WHATSAPP_CHANNEL_ID: channel,
     ZIPH_SEND_ENABLED: sendIsBroken ? 'off' : requested === 'true' ? 'live' : requested === 'dry-run' ? 'dry_run' : 'off',
     // Vercel's own cron documentation asks for a secret of at least 16 characters.
+    APP_BASE_URL: appUrl,
     CRON_SECRET: secret('CRON_SECRET', z.string().min(16)),
     CONTACT_ENCRYPTION_KEY: secret('CONTACT_ENCRYPTION_KEY', z.string().refine(isUsableKey)),
     CONTACT_ENCRYPTION_KEY_PREVIOUS: read('CONTACT_ENCRYPTION_KEY_PREVIOUS', z.string().refine(isUsableKey)),

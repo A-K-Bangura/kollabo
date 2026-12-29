@@ -9,6 +9,12 @@ import {
   renameMemberHandler,
 } from './members/handlers.js'
 import {
+  createResourceHandler,
+  deleteResourceHandler,
+  listResourcesHandler,
+  updateResourceHandler,
+} from './resources/handlers.js'
+import {
   clearNoteHandler,
   createTaskHandler,
   deleteTaskHandler,
@@ -30,7 +36,7 @@ export interface AccessRoute {
 }
 
 /**
- * Everything inside one project: members and tasks. Registered twice by the router:
+ * Everything inside one project: members, tasks and resources. Registered twice by the router:
  * at `/api/...` for project members (their session picks the project) and at
  * `/api/admin/projects/:projectId/...` for platform admins (the route picks it).
  */
@@ -53,4 +59,9 @@ export const projectRoutes: AccessRoute[] = [
   { method: 'PUT', path: '/tasks/:id/note', handler: editNoteHandler },
   { method: 'DELETE', path: '/tasks/:id/note', handler: clearNoteHandler },
   { method: 'GET', path: '/tasks/:id/note/revisions', handler: noteRevisionsHandler },
+
+  { method: 'GET', path: '/resources', handler: listResourcesHandler },
+  { method: 'POST', path: '/resources', handler: createResourceHandler },
+  { method: 'PATCH', path: '/resources/:id', handler: updateResourceHandler },
+  { method: 'DELETE', path: '/resources/:id', handler: deleteResourceHandler },
 ]

@@ -170,7 +170,9 @@ describe('sending: frozen body, stable key, honest status', () => {
     expect(text).toContain('Prepare slides')
     expect(text).toContain('Test Collabo')
     expect(text).toContain('Thu 10 Dec')
-    for (const forbidden of ['SECRET DESCRIPTION', collabo.code, collabo.ownerSecret, 'http']) expect(text).not.toContain(forbidden)
+    for (const forbidden of ['SECRET DESCRIPTION', collabo.code, collabo.ownerSecret]) expect(text).not.toContain(forbidden)
+    // The only link in a message is the website itself: no deep link, no code, no token.
+    expect(text.match(/https?:\/\/\S+/g)).toEqual(['https://collabo.test'])
     expect(Buffer.byteLength(text)).toBeLessThan(4096)
 
     const [job] = await jobsOf(collabo)

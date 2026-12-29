@@ -99,6 +99,10 @@ export const LIMITS = {
   taskTitle: 120,
   taskDescription: 2000,
   progressNote: 4000,
+  /** Project resources (links to things hosted elsewhere). */
+  resourceTitle: 120,
+  resourceUrl: 2048,
+  resourceDescription: 500,
   /** Free-text justification attached to privileged admin actions. */
   reason: 500,
   /**

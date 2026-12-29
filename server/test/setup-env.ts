@@ -5,6 +5,8 @@ process.env.ACCESS_CODE_PEPPER = 'test-pepper-secret-fedcba9876543210fedcba98765
 process.env.ADMIN_AUTH_SECRET = 'test-admin-auth-secret-aaaaaaaabbbbbbbbccccccccdddddddd'
 // 32 bytes, base64: encrypts stored WhatsApp numbers and message bodies in tests.
 process.env.CONTACT_ENCRYPTION_KEY = Buffer.from('test-contact-key-0123456789abcde').toString('base64')
+// The website address every message links back to.
+process.env.APP_BASE_URL = 'https://collabo.test'
 process.env.CRON_SECRET = 'test-cron-secret-0123456789abcdef0123456789abcdef'
 
 // Owner secrets are hashed with Argon2id. The suite creates many, so use the cheapest valid

@@ -32,6 +32,15 @@ V1 behaviour, URLs and data are preserved. See [Upgrading from V1](#upgrading-an
 
 Nothing is sent until an operator configures a provider **and** sets `ZIPH_SEND_ENABLED`; with the defaults V3 behaves like V2 plus owners. The rollout is in [`docs/V3_HANDOVER.md`](docs/V3_HANDOVER.md).
 
+## What V3.1 adds
+
+| Area | V3.1 |
+| --- | --- |
+| Resources | Every Collabo gets a **Resources** page: a shared list of links to things that live elsewhere (a Google Doc or Drive folder, a WhatsApp group invitation, a GitHub repository, a tutorial, a form). Any active member can add, edit, open and remove them; administrators can manage them from **Admin → project → Resources**. Collabo stores only the address, a title and an optional description. It never fetches, previews or hosts anything, and adding a link does **not** give anyone access to it (the form says so). See [Resources](#resources-v31). |
+| WhatsApp links | Every WhatsApp message Collabo sends now ends with the website's address on its own line, so people can come straight back. The address is one setting, `APP_BASE_URL`. See [WhatsApp reminders](#whatsapp-reminders-v3). |
+
+One additive migration (`0009`, a single new table). Nothing else changes, nothing is sent without the same switches as before, and **live sending now also needs `APP_BASE_URL`**. The deploy steps are in [`docs/V3_1_RESOURCES_AND_LINKS.md`](docs/V3_1_RESOURCES_AND_LINKS.md).
+
 ## How it fits together
 
 ```
@@ -94,6 +103,7 @@ Copy `.env.example` to `.env` (git-ignored). Real values are never committed.
 | `ZIPH_WHATSAPP_CHANNEL_ID` | V3, optional | The channel's id (a UUID, from the Ziph dashboard). Unset uses the account's default WhatsApp channel. |
 | `ZIPH_SEND_ENABLED` | V3, optional | **The only way a message leaves the server.** `false` (default): nothing is sent or dispatched, messages stay queued and expire. `dry-run`: the whole pipeline runs against a mock that sends nothing. `true`: live. |
 | `CRON_SECRET` | V3, optional | 16+ random characters (Vercel's own minimum). Protects the scheduled endpoints; Vercel Cron sends it as `Authorization: Bearer …`. Without it the cron endpoints answer `401`. |
+| `APP_BASE_URL` | **V3.1, needed for sending** | The website's public address, e.g. `https://collabo.example.com`: just the site (`https`, a host, optional port), **no path, query or password**. It is added to every WhatsApp message. Unset or unusable: **nothing is sent** (messages wait; tasks and teams are unaffected) and Admin → Messages says why. `http://localhost` is accepted for local rehearsal but refused for live sending. |
 
 ```bash
 openssl rand -base64 48     # run once per secret
@@ -138,6 +148,14 @@ Also additive: nothing is dropped and no V2 row is rewritten.
 
 Rolling back is covered in [`docs/V3_HANDOVER.md`](docs/V3_HANDOVER.md#rollback).
 
+### The V3.1 migration
+
+| File | What it does |
+| --- | --- |
+| `0009_v31_resources.sql` | Generated, **purely additive**: one new table, `project_resources`, with its keys, checks and one index. No existing table or row is touched. Each resource belongs to exactly one Collabo (`ON DELETE CASCADE`); who added or last changed it is exactly one of a member or an administrator (composite keys, so it can never name a member of another Collabo, and members are never hard-deleted, so the creator stays known after they leave); the database itself refuses an empty title or any address that is not `http(s)://`. |
+
+To undo only this release: [`docs/V3_1_ROLLBACK.sql`](docs/V3_1_ROLLBACK.sql) (drops that one table; V3 stays as it is).
+
 Drizzle applies every pending migration in **one transaction**, so a failure rolls the whole upgrade back and leaves the database exactly as it was.
 
 `tasks.assigned_to_member_id` (V1's single assignee) is **kept** and mirrored to the first active assignee, purely so that rolling the application back to V1 still shows sensible data. Drop it in a later release.
@@ -163,6 +181,7 @@ The order matters: **database first, then application**. V1 code keeps working a
 ### Rolling back
 
 - *Application only:* redeploy the previous Vercel deployment. The V2 schema is additive and V1 code keeps working against it (a test applies V1-shaped writes to the migrated schema). Caveats: V1 shows only the first assignee of a shared task and cannot see per-person progress, and V1's status edits do not update assignee rows, so run `npm run db:v2:verify` before upgrading again.
+- *Only V3.1's Resources:* run [`docs/V3_1_ROLLBACK.sql`](docs/V3_1_ROLLBACK.sql) (deletes every saved link; V3 is untouched). V3 code runs unchanged on the V3.1 schema, so redeploying the previous version needs no database change at all.
 - *Everything:* restore from the Neon branch you made in step 1 (this discards changes made after it).
 
 ## Platform administration
@@ -248,7 +267,9 @@ Only the assigned person changes their own progress; an administrator may change
 | Overdue | The local day **after** the due date, **once**, up to three days late, then dropped | Same |
 | Completion | A whole task is completed (**off by default**) | The owner, if they opted in |
 
-The owner (with their PIN) or an administrator switches categories on or off; a member's own consent always wins. There is no message for individual status changes or note edits, none on the due date itself, and no retroactive reminder for a task that was due today when created. A deadline change or a reopened task starts a new "cycle" (`tasks.schedule_revision`), so a reminder can be sent again for a genuinely new date but never twice for the same one. Messages carry the Collabo name and the task title and date, never a description, note, code or link.
+The owner (with their PIN) or an administrator switches categories on or off; a member's own consent always wins. There is no message for individual status changes or note edits, none on the due date itself, and no retroactive reminder for a task that was due today when created. A deadline change or a reopened task starts a new "cycle" (`tasks.schedule_revision`), so a reminder can be sent again for a genuinely new date but never twice for the same one. Messages carry the Collabo name and the task title and date, never a description, note or code.
+
+**The way back (V3.1).** Every message, verification codes included, ends with a blank line, `Visit Collabo:` and the website's address on a line of its own (which WhatsApp makes tappable). The address is the single setting `APP_BASE_URL`, validated as a bare site address, so there is nowhere to put a project code, PIN, token or any parameter, and it never links into a Collabo. One composer adds it (`server/notifications/footer.ts`), idempotently, before the body is frozen, and the 4096-byte limit counts it. Without a usable address nothing is sent at all: messages wait, tasks and teams carry on, verification codes are unavailable, and Admin → Messages says what to fix. A message that was already attempted keeps its original body and idempotency key, and a delivered one is never sent again.
 
 **How sending works.** Changes write messages into a **transactional outbox** in the same transaction, so the provider being down can never fail a task write. A worker claims each message with a lease (`FOR UPDATE SKIP LOCKED`), **re-checks eligibility immediately before sending**, freezes the exact request body before the first attempt (a database trigger forbids changing it), and uses one stable `Idempotency-Key` for every retry. Uncertain answers (a 502, a dropped connection) are retried with the same key and body or reconciled, **never re-keyed**; a message that might already be out is never silently cancelled. `accepted` is not `delivered`: the provider documents no outbound status webhooks, so statuses are read back with `GET /v1/messages/{id}`. Provider answers that stop everything (bad key, expired plan, disconnected channel, no allowance) put a **hold** on sending until an administrator resumes.
 
@@ -257,6 +278,17 @@ The owner (with their PIN) or an administrator switches categories on or off; a 
 **Privacy.** The text of finished messages is erased after 30 days; verification codes are removed as soon as they are used or expire.
 
 **Cost.** Each WhatsApp message, including each verification code, uses allowance on your Ziph plan. See the limits above, the platform kill switch (**Admin → Messages → Pause all sending**) and the per-Collabo pause.
+
+## Resources (V3.1)
+
+A shared, lightweight list of links. It follows the same trust model as tasks: **the project code is the key**; there are no roles and the owner PIN is not needed.
+
+- **What it is.** A title, a web address and an optional description, plus who added it and when. Titles and descriptions are plain text everywhere they are shown. The list shows the website's name (`docs.google.com`), never the path or query, and a small icon chosen from the *text* of the address (document, folder, community, video, code, form, or website). Nothing is fetched to find that out.
+- **Who can do what.** Any active member can add, edit, open and remove. Removing asks for a simple confirmation and only removes the link. An administrator can do the same from the project's **Resources** tab and must give a reason to remove (audited, like deleting a task). Edits carry the version they were made from, so two people editing at once get a clear "refresh" message rather than overwriting each other.
+- **What is accepted.** Only absolute `http://` or `https://` addresses with a real host, no username or password, no spaces, up to 2048 characters. `javascript:`, `data:`, `file:` and every other scheme are refused (in the form, by the API, and by the database). Links open in a new tab with `rel="noopener noreferrer"`, and the address is checked again before it becomes a link.
+- **What it does not do.** It does not grant access: if you add a private Google Doc, people still need to be given access on Google. No uploads, previews, folders, comments, per-resource permissions, and no notification when a resource changes.
+- **Isolation and state.** A Collabo only ever sees its own resources (the Collabo comes from the session, never the request). A suspended Collabo refuses every member request (423) like the rest of the app; an administrator can still tidy it. A deleted one cannot be changed by anyone until it is recovered, and its links come back with it.
+- **Audit.** Administrator actions are logged (`resource.create|update|delete`) with the title and the website's *name* only, never the address, because a link can itself be a secret (a group invitation, an "anyone with the link" token).
 
 ## Switching between Collabos
 
@@ -353,6 +385,15 @@ All responses are JSON. Errors always look like `{ "error": { "code": "TASK_CONF
 | `PUT` / `DELETE /api/tasks/:id/note`, `GET …/note/revisions` | Edit / clear / read the shared note and its history |
 | `GET /api/tasks/:id/activity` | History |
 
+**Resources (members)**
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/resources` | The Collabo's links, newest first |
+| `POST /api/resources` | Add (`title`, `url`, optional `description`) |
+| `PATCH /api/resources/:id` | Edit (needs `expectedVersion`; `409 RESOURCE_CONFLICT` if it moved on) |
+| `DELETE /api/resources/:id` | Remove the link (`404 RESOURCE_NOT_FOUND` if already gone). Administrators add `?reason=…`. |
+
 **Admin** (all behind the guard above): `GET /api/admin/me`, `/overview`, `/projects`, `/projects/:id`, `/audit`, `/admins`; `PATCH /api/admin/projects/:id`; `POST …/suspend|reactivate|delete|restore|rotate-code`; `POST /api/admin/admins`, `…/:id/deactivate|reactivate`; and **every project route above again** under `/api/admin/projects/:projectId/…`. Sign-in lives at `POST /api/auth/sign-in/email`, `…/two-factor/verify-totp`, `…/two-factor/verify-backup-code`, `…/two-factor/enable`, `…/two-factor/generate-backup-codes`, `…/change-password` and `…/sign-out`.
 
 **Breaking changes from V1 (the web app is updated to match):** `PATCH /api/tasks/:id` no longer accepts `status` (status follows the assignees; use the progress route); a task needs at least one assignee (V1's `assignedToMemberId` is still accepted as a one-person list); removing a member who holds open tasks needs a decision instead of silently orphaning them.
@@ -396,12 +437,14 @@ The server tests call the real exported handlers with real `Request`s and a cook
 
 **V3** adds: Argon2id hashing and token primitives; owner proofs (action-scoped, single-use, expiring, forged or cross-Collabo rejected); atomic lockout under parallel guessing; transfers (secret, expiry, cancel, attempt limit, removal and credential-version races); legacy backfill on seeded V1 data and the admin resolution queue; OTP enrolment, hijack protection, enumeration resistance and rate limits; **contract tests against every response in the Ziph reference** (by code, never wording); the outbox, eligibility re-checks, frozen bodies, stable keys, leases and takeover; ALL/ANY, deadline-change, reopen, time-zone and **daylight-saving** reminder behaviour; duplicate and overlapping cron runs; bounded, resumable batches; retention; the cron endpoints' authentication; and the admin controls. A separate suite (`concurrency.pg.test.ts`) runs the race tests against a **real PostgreSQL server** when one is installed (it starts a throwaway one; it skips itself otherwise), because PGlite runs one query at a time and cannot show real lock behaviour.
 
+**V3.1** adds: the address validator (accepted and refused forms, including `javascript:`/`data:`/`file:`, credentials, whitespace and repaired hosts); the Resources API as a member and as an administrator (the whole add/edit/open/remove cycle, attribution that survives a member leaving, stale edits, no-op saves, isolation between Collabos, suspended and deleted Collabos, audit entries that never carry an address, and the database's own refusal of bad rows); the footer on **every** message category (assignment, someone added later, completion, day-before, overdue, verification code), exactly once and last; that the link is exactly the configured site with no secret anywhere; that **an already-attempted message is sent again byte for byte under its original key** even after the address changes, and a delivered one is not re-sent; that a missing, invalid or insecure address holds sending without affecting tasks, edits, completion or members; and a guard that nothing but the composer may build a message body.
+
 The browser flows (multi-assignee creation, notes and a note conflict, ANY completion and reopen, mode-change confirmation, removal with hand-over, admin sign-in with real TOTP enrolment, override with reason, suspend/reactivate seen from a member's browser, code rotation, delete/recover, adding an administrator, phone and desktop layouts) were driven in Chromium against the running app and database during development; those scripts are not part of the repository.
 
 ## Deploy to Vercel
 
 1. Push to GitHub and **import in Vercel**. `vercel.json` sets the build, output folder, the single-page-app rewrite (everything except `/api/*` serves `index.html`) and security headers.
-2. **Settings → Environment Variables:** `DATABASE_URL`, `SESSION_SECRET`, `ACCESS_CODE_PEPPER` and (for the admin area) `ADMIN_AUTH_SECRET`, plus, for V3 messaging, `CONTACT_ENCRYPTION_KEY` and `CRON_SECRET` (and `ZIPH_*` only when you are ready: see [`docs/V3_HANDOVER.md`](docs/V3_HANDOVER.md)), for Production (and Preview, ideally pointing at a Neon branch). Use freshly generated secrets.
+2. **Settings → Environment Variables:** `DATABASE_URL`, `SESSION_SECRET`, `ACCESS_CODE_PEPPER` and (for the admin area) `ADMIN_AUTH_SECRET`, plus, for V3 messaging, `CONTACT_ENCRYPTION_KEY`, `CRON_SECRET` and (V3.1, needed before anything can be sent) `APP_BASE_URL` (and `ZIPH_*` only when you are ready: see [`docs/V3_HANDOVER.md`](docs/V3_HANDOVER.md)), for Production (and Preview, ideally pointing at a Neon branch). Use freshly generated secrets.
 3. **Run the migrations** against the production database ([steps above](#upgrading-an-existing-v1-deployment)). They are not part of the build.
 4. **Create the first administrator** with `npm run admin:create`.
 5. In **Settings → Functions**, set the region closest to your Neon region. Use Node.js 22+. `vercel.json` raises the API function's `maxDuration` to 60 seconds and registers one daily cron (`/api/internal/notifications/daily`, 08:00 UTC).
@@ -412,6 +455,7 @@ The browser flows (multi-assignee creation, notes and a note conflict, ANY compl
 - **Every nested API call is a 404 (`/api/admin/me`, member removal, task history) while `/api/tasks` works:** the rewrite in `vercel.json` isn't being applied (or an old deployment is live). After deploying, `curl -i https://<your-site>/api/admin/me` should return JSON (`401 ADMIN_REQUIRED`, or `503` without `ADMIN_AUTH_SECRET`), never an HTML 404.
 - **`500` on `/api/session` right after deploying V3, with the log line `DATABASE SCHEMA IS BEHIND THIS DEPLOYMENT`:** the migrations were not run on that database. Run `npm run db:migrate` against it (V3 code needs the new columns for every project query), then `npm run db:v3:verify`.
 - **Messages stay `queued` with a `NETWORK_…` code (or `REQUEST_HEADER_INVALID`) in Admin → Messages:** the call to Ziph failed before any answer came back. Open **Admin → Messages → Test the connection**; it checks your key and address *without sending anything* and explains the result. The usual causes: `NETWORK_DNS` / `NETWORK_REDIRECT` (`ZIPH_BASE_URL` is wrong; leave it unset or use exactly `https://api.ziph.dev`), `REQUEST_HEADER_INVALID` (the API key has a curly quote or hidden character from pasting; re-enter it as plain text), `AUTH_REQUIRED` (the key is rejected), `PLAN_EXPIRED`, `CHANNEL_DISCONNECTED`. Setup problems (wrong address, an unsendable key) hold all sending until you fix them and press **Resume sending**. Messages waiting to retry are only picked up when something triggers a dispatch (a new change, the daily job, or **Send what's due now**), so after fixing the cause press that button.
+- **Messages wait, and Admin → Messages says `APP_BASE_URL` is not set (or unusable):** every message must end with the website's address. Set `APP_BASE_URL` in Vercel to your site (for example `https://collabo.example.com`, no path or query), **redeploy**, then press **Send what's due now**. Tasks, teams and resources are not affected while it is missing.
 - **Messages say "unusable settings" in Admin → Messages:** a WhatsApp variable is set but invalid (named there). Fix it in Vercel → Environment Variables and **redeploy** (changes only apply to new deployments).
 - **`/admin` says administration isn't set up:** `ADMIN_AUTH_SECRET` is missing on that deployment.
 - **Can't enter a code that should work:** check you ran `npm run db:migrate` on *that* database and that `ACCESS_CODE_PEPPER` matches the value the project was created with. `423` means an administrator suspended it.
@@ -431,6 +475,8 @@ The browser flows (multi-assignee creation, notes and a note conflict, ANY compl
 - Reminders are calendar-based and run once a day. They are not minute-precise, and a day the cron does not run is not made up for past three days (overdue) or at all (day-before).
 - Only the owner secret is slow-hashed; a forgotten one can only be reset by an administrator.
 - `notification_jobs.task_id` has no foreign key on purpose (delivery records must outlive a deleted task).
+- Resources are links only: there is no check that a link still works or that the people you share it with can open it, no cap on how many a Collabo keeps, and anyone with the project code can edit or remove any of them (the same shared-code trust as tasks). Each resource shows who added and last changed it, and administrator actions are audited, but there is no history of earlier versions or of removed links.
+- Messages keep their existing wording and simply gain the website footer. Existing messages already frozen for sending are never rewritten, so a retry of a message from before V3.1 goes out without the address.
 - Project-wide "plan" and "billing status" columns exist and are shown to administrators, but nothing enforces or bills against them.
 
 ## What is intentionally not here

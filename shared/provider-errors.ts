@@ -21,6 +21,9 @@ const EXPLANATIONS: Record<string, string> = {
   NETWORK_ERROR: 'The request failed before any answer came back (no more detail is available).',
   REQUEST_HEADER_INVALID:
     'The API key contains a character that cannot be sent (often a curly quote or a hidden space picked up when pasting). Re-enter ZIPH_API_KEY by typing or pasting it as plain text, then redeploy.',
+  APP_URL_MISSING: 'APP_BASE_URL is not set, so messages have no website address to link back to. Set it in Vercel (for example https://your-site.com) and redeploy.',
+  APP_URL_INVALID: 'APP_BASE_URL is set but unusable (it must be just the website, like https://your-site.com, with no path or query). Fix it in Vercel and redeploy.',
+  APP_URL_INSECURE: 'Live sending needs APP_BASE_URL to be an https address, not http://localhost. Fix it in Vercel and redeploy.',
   MALFORMED_RESPONSE: 'Ziph answered in a way Collabo could not read.',
   SERVICE_UNAVAILABLE: 'Ziph says it is temporarily unavailable.',
   PROVIDER_UNAVAILABLE: 'The messaging provider behind Ziph is temporarily unavailable.',

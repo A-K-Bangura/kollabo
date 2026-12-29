@@ -13,10 +13,12 @@ import {
   tasks,
 } from '../db/schema.js'
 import { decryptPhone, openPayload, sealPayload } from '../security/contact-crypto.js'
-import { buildWhatsappText, PayloadError } from '../ziph/payload.js'
+import { PayloadError } from '../ziph/payload.js'
 import { configuredChannelId, selectTransport } from '../ziph/transport.js'
 import type { MessageTransport, SendOutcome } from '../ziph/types.js'
+import { appLink } from './app-link.js'
 import { addDays, localDate } from './dates.js'
+import { composeWhatsappBody } from './footer.js'
 import { messageText } from './messages.js'
 import {
   getPlatform,
@@ -411,11 +413,25 @@ async function processJob(db: Database, transport: MessageTransport, job: JobRow
     body = openPayload(job.payloadCiphertext, job.id)
   } else {
     if (!verdict.recipient || !verdict.text) return finishUnsent(db, job, 'no_recipient', summary)
+    // The website address goes on before the body is frozen. (dispatchDue already holds everything while it
+    // is missing; this only guards a job that was claimed just before the setting changed.)
+    const link = appLink()
+    if (!link.ok) {
+      await settle(db, job, {
+        status: 'queued',
+        attempts: Math.max(0, job.attempts - 1),
+        nextAttemptAt: sql`now() + make_interval(secs => ${60 * 60})`,
+        lastErrorCode: `APP_URL_${link.reason.toUpperCase()}`,
+      })
+      summary.deferred += 1
+      return
+    }
     try {
-      body = buildWhatsappText({
+      body = composeWhatsappBody({
         to: decryptPhone(verdict.recipient.ciphertext),
         text: verdict.text,
         channelId: configuredChannelId(),
+        appUrl: link.url,
       }).body
     } catch (error) {
       if (!(error instanceof PayloadError)) throw error
@@ -461,6 +477,9 @@ export async function dispatchDue(
   const summary = emptySummary()
   const choice = selectTransport()
   if (!choice.ok) return { ...summary, skipped: `live_sending_${choice.reason}` }
+  // Every message ends with the website address. Without a usable one nothing is sent: it all waits, intact.
+  const link = appLink()
+  if (!link.ok) return { ...summary, skipped: `app_url_${link.reason}` }
   const blocked = sendingBlockedReason(await getPlatform(db))
   if (blocked) return { ...summary, skipped: blocked }
 
