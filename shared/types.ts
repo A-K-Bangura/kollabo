@@ -66,6 +66,24 @@ export interface ActorDto {
   name: string
 }
 
+/**
+ * A link a Collabo keeps for itself: a document, a folder, a community, a tool. Collabo stores only
+ * the address and these few words about it; the thing itself lives (and is permissioned) elsewhere.
+ */
+export interface ResourceDto {
+  id: string
+  title: string
+  /** An absolute http(s) address, validated on the way in. */
+  url: string
+  description: string | null
+  createdBy: ActorDto
+  createdAt: string
+  updatedBy: ActorDto
+  updatedAt: string
+  /** Increases on every change. An edit must present the version it was made from. */
+  version: number
+}
+
 /** One person's active assignment to a task and their own progress on it. */
 export interface AssigneeDto {
   memberId: string
@@ -406,6 +424,8 @@ export interface AdminNotificationOverviewDto {
     contactKeyConfigured: boolean
     cronSecretConfigured: boolean
     provider: string
+    /** Whether messages have a website address to link back to (the host only, never more). Without one nothing is sent. */
+    appUrl: { status: 'ok' | 'missing' | 'invalid' | 'insecure'; host: string | null }
     /** Settings that are set but unusable and so are being ignored (names only). */
     ignoredSettings: string[]
   }

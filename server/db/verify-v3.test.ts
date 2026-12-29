@@ -58,3 +58,26 @@ describe('the V3 health check and legacy owner report', () => {
     expect(find(checks, 'Database safeguards')).toMatchObject({ severity: 'failure', count: 1 })
   })
 })
+
+describe('the V3.1 additions to the health check', () => {
+  it('counts resource links, and reports plainly when migration 0009 has not been applied', async () => {
+    const own = await createTestDatabase()
+    try {
+      const team = await createCollabo()
+      await team.client.post('/api/resources', { body: { title: 'Handbook', url: 'https://example.com/handbook' } })
+      const healthy = await verifyV3(own.db)
+      expect(find(healthy, 'V3.1 migration')).toMatchObject({ count: 0 })
+      expect(find(healthy, 'Resource links that are not http')).toMatchObject({ count: 0 })
+      expect(find(healthy, 'Rows: Resource links')?.count).toBeGreaterThanOrEqual(0)
+      expect(hasFailures(healthy)).toBe(false)
+
+      await own.db.execute(sql`drop table project_resources`)
+      const behind = await verifyV3(own.db)
+      expect(find(behind, 'V3.1 migration')).toMatchObject({ count: 1, severity: 'failure' })
+      expect(hasFailures(behind)).toBe(true)
+      expect(find(behind, 'Rows: Resource links')).toBeUndefined()
+    } finally {
+      await own.close()
+    }
+  })
+})

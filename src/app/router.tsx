@@ -4,6 +4,7 @@ import { CalendarPage } from '@/features/calendar/CalendarPage'
 import { CollabosPage } from '@/features/collabos/CollabosPage'
 import { LandingPage } from '@/features/landing/LandingPage'
 import { CreateCollaboPage } from '@/features/projects/CreateCollaboPage'
+import { ResourcesPage } from '@/features/resources/ResourcesPage'
 import { MemberGate, ProjectGate } from '@/features/session/gates'
 import { WhoAreYouPage } from '@/features/session/WhoAreYouPage'
 import { SuspendedPage } from '@/features/suspended/SuspendedPage'
@@ -36,6 +37,7 @@ export const router = createBrowserRouter([
               { path: '/today', element: <TodayPage /> },
               { path: '/tasks', element: <TasksPage /> },
               { path: '/calendar', element: <CalendarPage /> },
+              { path: '/resources', element: <ResourcesPage /> },
               { path: '/team', element: <TeamPage /> },
             ],
           },

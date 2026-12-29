@@ -4,6 +4,11 @@ Ownership, member-managed WhatsApp contacts, and Ziph-backed notifications and r
 place on the V2 repository. Read with [`V3_AUDIT_AND_PLAN.md`](V3_AUDIT_AND_PLAN.md) (the audit and the
 decisions made) and the spec, [`COLLABO_V3_OWNERSHIP_AND_NOTIFICATIONS.md`](COLLABO_V3_OWNERSHIP_AND_NOTIFICATIONS.md).
 
+> **V3.1 (Resources and the website link in every message) is documented in
+> [`V3_1_RESOURCES_AND_LINKS.md`](V3_1_RESOURCES_AND_LINKS.md).** It adds one migration (`0009`) and one setting
+> (`APP_BASE_URL`), which **live sending now requires**; see step 2a of the checklist below. The counts in section 1
+> are V3's; V3.1's are in its own document (43 files, 782 tests in total).
+
 **Bottom line.** Everything in the spec's scope is implemented and tested. **No message has ever been
 sent to a real person by this code.** No Ziph key, channel, plan or consenting recipient was available,
 so the provider integration is verified against the reference's documented responses and a scripted
@@ -158,6 +163,7 @@ Do these in order. Stop at the first thing that does not match.
 
 1. **Back up** (Neon branch) and **rehearse the migration** there (section 4). Run `db:v3:verify`.
 2. Deploy with the new env vars set but `ZIPH_SEND_ENABLED` **unset**. Then open **Admin → Messages → Test the connection**: it proves the key and address work (one read, nothing sent) even while sending is off. Confirm: the app works; `/api/internal/notifications/daily` returns `401` without the secret and `200` with it; Admin → Messages says "Off: nothing is sent".
+2a. **Set `APP_BASE_URL`** (V3.1) to the address people use, e.g. `https://collabo.example.com` (no path or query). Every message ends with it; without it nothing is sent and Admin → Messages says so. Redeploy after setting it.
 3. **Resolve the legacy owners** (section 4) at least for the Collabos you will test with.
 4. **Ziph account:** active WhatsApp trial/plan with allowance; a connected channel; an API key. Create the key in the Ziph dashboard and set `ZIPH_API_KEY` (+ `ZIPH_WHATSAPP_CHANNEL_ID` if not default).
 5. **Compare the live API docs (https://ziph.dev/docs/api) with `docs/ziph-api-reference.md`.** Any difference must be resolved before changing the adapter.
@@ -181,4 +187,5 @@ Do these in order. Stop at the first thing that does not match.
 - **Owner secret loss needs an administrator** by design.
 - **IP-based throttling trusts `x-real-ip` / `x-forwarded-for`** as set by Vercel; behind a different proxy configure it accordingly.
 - **Bundle:** the main chunk grew by ~25 kB gzip (the new Team sections); the warning limit was raised to 760 kB rather than splitting the Team page.
+- **V3.1:** see [`V3_1_RESOURCES_AND_LINKS.md`](V3_1_RESOURCES_AND_LINKS.md#6-not-verified-and-known-limitations).
 - **Not built (out of scope by spec):** inbound webhooks, replies/buttons/menus, SMS fallback, payments, member accounts, chat, realtime.

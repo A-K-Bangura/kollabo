@@ -54,6 +54,11 @@ export function MessagesPage() {
       ) : (
         <div className="flex flex-col gap-6">
           {view!.config.sendMode !== 'live' && <InlineAlert tone="warn">{MODE_TEXT[view!.config.sendMode]}. Set ZIPH_SEND_ENABLED=true only after the checklist in the README.</InlineAlert>}
+          {view!.config.appUrl.status !== 'ok' && (
+            <InlineAlert tone="warn">
+              {explainProviderCode(`APP_URL_${view!.config.appUrl.status.toUpperCase()}`)} Until then nothing is sent: messages wait in the queue, and tasks and teams carry on as usual.
+            </InlineAlert>
+          )}
           {view!.config.ignoredSettings.length > 0 && (
             <InlineAlert tone="warn">
               These settings are set but unusable, so they’re being ignored: {view!.config.ignoredSettings.join(', ')}. Fix them in Vercel → Environment Variables and redeploy.
@@ -113,7 +118,7 @@ export function MessagesPage() {
             )
           )}
           <p className="text-sm text-muted">
-            Last daily run: {view!.lastDailyRun ? format(parseISO(view!.lastDailyRun.at), 'MMM d, h:mm a') : 'never'} · provider {view!.config.provider} · key {view!.config.apiKeyConfigured ? 'set' : 'not set'} · channel {view!.config.channelConfigured ? 'set' : 'default'} · cron secret {view!.config.cronSecretConfigured ? 'set' : 'not set'}
+            Last daily run: {view!.lastDailyRun ? format(parseISO(view!.lastDailyRun.at), 'MMM d, h:mm a') : 'never'} · provider {view!.config.provider} · key {view!.config.apiKeyConfigured ? 'set' : 'not set'} · channel {view!.config.channelConfigured ? 'set' : 'default'} · cron secret {view!.config.cronSecretConfigured ? 'set' : 'not set'} · links to {view!.config.appUrl.host ?? 'nothing (not set)'}
           </p>
 
           <section aria-label="Recent messages">

@@ -16,6 +16,8 @@ import {
 import { requireContactKey } from '../env.js'
 import { ApiError, pgErrorCode, UNIQUE_VIOLATION } from '../errors.js'
 import { dispatchDue } from '../notifications/dispatch.js'
+import { appLink } from '../notifications/app-link.js'
+import { composeWhatsappBody } from '../notifications/footer.js'
 import { otpText } from '../notifications/messages.js'
 import { cancelQueued, enqueueOtp } from '../notifications/outbox.js'
 import { getPlatform, sendingBlockedReason } from '../notifications/platform.js'
@@ -33,7 +35,6 @@ import {
   recordAttempt,
 } from '../security/rate-limit.js'
 import { generateOtp, hashesMatch, keyedHash } from '../security/tokens.js'
-import { buildWhatsappText } from '../ziph/payload.js'
 import { configuredChannelId, selectTransport, sendMode } from '../ziph/transport.js'
 
 export const OTP_TTL_SECONDS = 10 * 60
@@ -69,6 +70,8 @@ export async function availability(db: Database): Promise<Pick<WhatsappStatusDto
   if (mode === 'dry_run') return { available: false, unavailableReason: 'dry_run' }
   const choice = selectTransport()
   if (!choice.ok) return { available: false, unavailableReason: 'misconfigured' }
+  // No way back to the website means no message can be sent, a verification code included.
+  if (!appLink().ok) return { available: false, unavailableReason: 'misconfigured' }
   if (sendingBlockedReason(await getPlatform(db))) return { available: false, unavailableReason: 'paused' }
   return { available: true, unavailableReason: null }
 }
@@ -191,10 +194,15 @@ async function deliverCode(
   db: Database,
   input: { actor: ContactActor; challengeId: string; sendNumber: number; destination: string; code: string },
 ): Promise<StartVerificationResponse['delivery']> {
-  const { body } = buildWhatsappText({
+  // Like every message, a code ends with the website address. `availability` has already refused to start a
+  // check without one; this is the belt to that pair of braces.
+  const link = appLink()
+  if (!link.ok) throw new ApiError('NOTIFICATIONS_UNAVAILABLE')
+  const { body } = composeWhatsappBody({
     to: input.destination,
     text: otpText(input.code, OTP_TTL_SECONDS / 60),
     channelId: configuredChannelId(),
+    appUrl: link.url,
   })
   const jobId = await enqueueOtp(db, {
     projectId: input.actor.projectId,

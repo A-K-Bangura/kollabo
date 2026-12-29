@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { open, seal } from './security/contact-crypto.js'
-import { ConfigError, getEnv, resetEnvCache } from './env.js'
+import { ConfigError, getEnv, normalizeAppBaseUrl, resetEnvCache } from './env.js'
 import { createTestDatabase, type TestDatabase } from './test/database.js'
 import { TestClient } from './test/client.js'
 import { selectTransport, sendMode } from './ziph/transport.js'
@@ -35,6 +35,9 @@ const BAD: Array<[string, Record<string, string>, string]> = [
   ['an API key that is too short', { ZIPH_API_KEY: 'abc' }, 'ZIPH_API_KEY'],
   ['a base URL that is not https', { ZIPH_BASE_URL: 'http://api.example.com' }, 'ZIPH_BASE_URL'],
   ['a channel id that is not a UUID', { ZIPH_WHATSAPP_CHANNEL_ID: 'not-a-uuid' }, 'ZIPH_WHATSAPP_CHANNEL_ID'],
+  ['a website address that is not a web address', { APP_BASE_URL: 'collabo' }, 'APP_BASE_URL'],
+  ['a website address with a path', { APP_BASE_URL: 'https://collabo.example.com/app' }, 'APP_BASE_URL'],
+  ['a website address carrying a query', { APP_BASE_URL: 'https://collabo.example.com/?code=K7QM-2XPA-9WTH' }, 'APP_BASE_URL'],
 ]
 
 describe('an unusable optional setting', () => {
@@ -172,5 +175,61 @@ describe('a database that has not been migrated', () => {
     } finally {
       await database.close()
     }
+  })
+})
+
+describe('APP_BASE_URL (the address every message links back to)', () => {
+  it.each([
+    ['https://collabo.example.com', 'https://collabo.example.com'],
+    ['https://collabo.example.com/', 'https://collabo.example.com'],
+    ['  "https://Collabo.Example.com/"  ', 'https://collabo.example.com'],
+    ['https://collabo.example.com:8443', 'https://collabo.example.com:8443'],
+    ['https://collabo.example.com:443', 'https://collabo.example.com'],
+    ['http://localhost:5173', 'http://localhost:5173'],
+    ['http://127.0.0.1:3000/', 'http://127.0.0.1:3000'],
+  ])('accepts %j as %s', (raw, clean) => {
+    withEnv({ APP_BASE_URL: raw })
+    expect(getEnv().APP_BASE_URL).toBe(clean)
+    expect(getEnv().ignoredSettings).not.toContain('APP_BASE_URL')
+  })
+
+  it.each([
+    'collabo.example.com',
+    'http://collabo.example.com',
+    'ftp://collabo.example.com',
+    'javascript:alert(1)',
+    'https://collabo.example.com/app',
+    'https://collabo.example.com/?x=1',
+    'https://collabo.example.com?x=1',
+    'https://collabo.example.com/#top',
+    'https://collabo.example.com#',
+    'https://collabo.example.com?',
+    'https://user:pass@collabo.example.com',
+    'https://user@collabo.example.com',
+    'https://collabo .example.com',
+    'https://',
+    `https://${'a'.repeat(250)}.com`,
+  ])('refuses %j', (raw) => {
+    expect(normalizeAppBaseUrl(raw)).toBeNull()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    withEnv({ APP_BASE_URL: raw })
+    expect(getEnv().APP_BASE_URL).toBeUndefined()
+    expect(getEnv().ignoredSettings).toContain('APP_BASE_URL')
+    warn.mockRestore()
+  })
+
+  it('unset means unset (not "ignored"), and is never a reason to fail', () => {
+    delete process.env.APP_BASE_URL
+    resetEnvCache()
+    expect(getEnv().APP_BASE_URL).toBeUndefined()
+    expect(getEnv().ignoredSettings).not.toContain('APP_BASE_URL')
+  })
+
+  it('a bad address does not switch the API key or the send switch off: it only holds messages (see app-link)', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    withEnv({ APP_BASE_URL: 'nonsense', ZIPH_API_KEY: 'a-valid-looking-key-123', ZIPH_SEND_ENABLED: 'true' })
+    const env = getEnv()
+    expect(env.ZIPH_SEND_ENABLED).toBe('live')
+    expect(env.ZIPH_API_KEY).toBeTruthy()
   })
 })

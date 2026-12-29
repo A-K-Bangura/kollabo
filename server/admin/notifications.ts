@@ -18,14 +18,17 @@ import {
 } from '../db/schema.js'
 import { getEnv } from '../env.js'
 import { ApiError } from '../errors.js'
+import { appLink } from '../notifications/app-link.js'
 import { getPlatform } from '../notifications/platform.js'
 import { sendMode } from '../ziph/transport.js'
 
 /** What is set up, never the values. */
 function configSummary(): AdminNotificationOverviewDto['config'] {
   const env = getEnv()
+  const link = appLink()
   return {
     sendMode: sendMode(),
+    appUrl: link.ok ? { status: 'ok', host: new URL(link.url).host } : { status: link.reason, host: null },
     apiKeyConfigured: Boolean(env.ZIPH_API_KEY),
     channelConfigured: Boolean(env.ZIPH_WHATSAPP_CHANNEL_ID),
     contactKeyConfigured: Boolean(env.CONTACT_ENCRYPTION_KEY),

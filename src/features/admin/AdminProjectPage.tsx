@@ -12,6 +12,7 @@ import { AdminScopeProvider } from '@/features/scope/scope'
 import { TasksView } from '@/features/tasks/TasksPage'
 import { TaskSheet } from '@/features/tasks/TaskSheet'
 import { useTaskSheet } from '@/features/tasks/useTaskSheet'
+import { ResourcesView } from '@/features/resources/ResourcesView'
 import { MembersSection } from '@/features/team/MembersSection'
 import { ApiClientError } from '@/lib/api'
 import { adminApi } from '@/lib/adminApi'
@@ -28,6 +29,7 @@ const TABS = [
   { value: 'overview', label: 'Overview' },
   { value: 'tasks', label: 'Tasks' },
   { value: 'members', label: 'Members' },
+  { value: 'resources', label: 'Resources' },
   { value: 'history', label: 'History' },
 ] as const
 
@@ -156,6 +158,13 @@ function ProjectView({ project, tab }: { project: AdminProjectSummaryDto; tab: T
             <p className="mb-4 text-[15px] text-muted">Recover the project to change its team.</p>
           ) : null}
           <MembersSection />
+        </>
+      )}
+
+      {tab === 'resources' && (
+        <>
+          {deleted && <p className="mb-4 text-[15px] text-muted">Recover the project to change its resources.</p>}
+          <ResourcesView readOnly={deleted} />
         </>
       )}
 

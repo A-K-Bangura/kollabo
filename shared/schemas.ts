@@ -11,6 +11,7 @@ import {
   TASK_STATUSES,
 } from './constants.js'
 import { normalizeOneTimeSecret } from './one-time-secret.js'
+import { parseResourceUrl } from './resource-url.js'
 import { normalizePhone, PHONE_HELP } from './phone.js'
 import { isValidTimeZone } from './timezone.js'
 import { normalizeOwnerSecret, OWNER_SECRET_MAX, ownerSecretProblem } from './owner-secret.js'
@@ -388,7 +389,59 @@ export const createAdminSchema = z.object({
 /** What the browser sends (before defaults and transforms are applied). */
 export type CreateProjectInput = z.input<typeof createProjectSchema>
 export type CreateTaskInput = z.input<typeof createTaskSchema>
+export type CreateResourceInput = z.input<typeof createResourceSchema>
+export type UpdateResourceInput = z.input<typeof updateResourceSchema>
 export type UpdateTaskInput = z.input<typeof updateTaskSchema>
 export type SetAssigneeStatusInput = z.input<typeof setAssigneeStatusSchema>
 export type ReopenTaskInput = z.input<typeof reopenTaskSchema>
 export type EditNoteInput = z.input<typeof editNoteSchema>
+
+/* -------------------------------------------------------------------------- */
+/* Project resources                                                          */
+/* -------------------------------------------------------------------------- */
+
+export const resourceTitleSchema = requiredText('Title', LIMITS.resourceTitle)
+
+/** The address to store: an absolute http(s) link, in its normalised form. Anything else is refused with a plain message. */
+export const resourceUrlSchema = z
+  .string()
+  .max(LIMITS.resourceUrl + 256, `The web address must be ${LIMITS.resourceUrl} characters or fewer`)
+  .transform((value, ctx) => {
+    const parsed = parseResourceUrl(value)
+    if (!parsed.ok) {
+      ctx.issues.push({ code: 'custom', message: parsed.message, input: value })
+      return z.NEVER
+    }
+    return parsed.href
+  })
+
+/** Empty text is stored as no description at all. */
+export const resourceDescriptionSchema = z
+  .string()
+  .trim()
+  .max(LIMITS.resourceDescription, `Description must be ${LIMITS.resourceDescription} characters or fewer`)
+  .nullable()
+  .transform((value) => (value === null || value === '' ? null : value))
+
+export const createResourceSchema = z.object({
+  title: resourceTitleSchema,
+  url: resourceUrlSchema,
+  description: resourceDescriptionSchema.optional(),
+})
+
+/**
+ * Changing a resource. Like tasks, an edit names the version it was made from, so two people
+ * editing at once never silently overwrite each other (the second gets a 409).
+ */
+export const updateResourceSchema = z
+  .object({
+    expectedVersion: z.number().int().min(1),
+    title: resourceTitleSchema.optional(),
+    url: resourceUrlSchema.optional(),
+    description: resourceDescriptionSchema.optional(),
+    /** Why an administrator did it (recorded in the audit log). Ignored for members. */
+    reason: reasonSchema.optional(),
+  })
+  .refine((input) => input.title !== undefined || input.url !== undefined || input.description !== undefined, {
+    message: 'Nothing to change.',
+  })

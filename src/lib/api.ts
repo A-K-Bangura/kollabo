@@ -2,10 +2,12 @@ import { MEMBER_HEADER, OWNER_PROOF_HEADER, type OwnerAction } from '@shared/con
 import { API_ERROR_MESSAGES, type ApiErrorBody, type ApiErrorCode } from '@shared/errors'
 import type {
   CreateProjectInput,
+  CreateResourceInput,
   CreateTaskInput,
   EditNoteInput,
   ReopenTaskInput,
   SetAssigneeStatusInput,
+  UpdateResourceInput,
   UpdateTaskInput,
 } from '@shared/schemas'
 import type {
@@ -18,6 +20,7 @@ import type {
   OwnerProofResponse,
   OwnershipDto,
   ProjectDto,
+  ResourceDto,
   StartTransferResponse,
   StartVerificationResponse,
   TaskDto,
@@ -180,6 +183,22 @@ export function createProjectApi(base: string, actorId?: string) {
         body: {},
         ...act,
       }).then((r) => r.member),
+
+    listResources: () =>
+      request<{ resources: ResourceDto[] }>('GET', `${base}/resources`).then((r) => r.resources),
+
+    createResource: (input: CreateResourceInput) =>
+      request<{ resource: ResourceDto }>('POST', `${base}/resources`, { body: input, ...act }).then(
+        (r) => r.resource,
+      ),
+
+    updateResource: (id: string, input: UpdateResourceInput) =>
+      request<{ resource: ResourceDto }>('PATCH', `${base}/resources/${id}`, { body: input, ...act }).then(
+        (r) => r.resource,
+      ),
+
+    deleteResource: (id: string, reason?: string) =>
+      request<void>('DELETE', `${base}/resources/${id}`, { query: { reason }, ...act }),
 
     listTasks: () => request<{ tasks: TaskDto[] }>('GET', `${base}/tasks`).then((r) => r.tasks),
 

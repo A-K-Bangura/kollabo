@@ -3,7 +3,9 @@ import type { NotificationEvent } from '../../shared/constants.js'
 /**
  * The words of each message. They carry a task's title and date (that is the point of a reminder)
  * and the Collabo's name, and nothing else: never a description, a note, an access code, an owner
- * secret, a one-time secret or a link. Titles are shortened and flattened to one line.
+ * secret or a one-time secret. Titles are shortened and flattened to one line. The one link a message
+ * carries, the website's own address, is added at the end by `composeWhatsappBody` (notifications/footer.ts),
+ * so these texts stay free of it and it can never appear twice.
  */
 const TITLE_LIMIT = 80
 

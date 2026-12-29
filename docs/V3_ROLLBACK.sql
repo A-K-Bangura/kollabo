@@ -1,8 +1,10 @@
--- Collabo V3 rollback: removes everything migrations 0004-0008 added, leaving the V2 schema.
+-- Collabo V3 rollback: removes everything migrations 0004-0009 added, leaving the V2 schema.
+-- (0009 is V3.1's project resources: rolling back past V3 takes it with it. To undo ONLY V3.1 and keep V3,
+-- use docs/V3_1_ROLLBACK.sql instead.)
 --
 --   !! DESTRUCTIVE. This deletes V3-only data: owner credentials, ownership history and transfers,
 --   !! WhatsApp contacts and consent records, phone checks, notification settings, the outbox and
---   !! its attempts. V2 data (projects, members, tasks, assignees, notes, activity, admin audit) is
+--   !! its attempts, and V3.1's project resources (links). V2 data (projects, members, tasks, assignees, notes, activity, admin audit) is
 --   !! untouched. Prefer a Neon point-in-time restore or the branch you took before upgrading when
 --   !! you can; use this only to revert the schema on purpose.
 --
@@ -13,9 +15,12 @@
 --
 -- Run as ONE transaction against the database you want to revert:
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/V3_ROLLBACK.sql
--- Afterwards `npm run db:migrate` (with V3 code) re-applies 0004-0008 from scratch.
+-- Afterwards `npm run db:migrate` (with V3 code) re-applies 0004-0009 from scratch.
 
 BEGIN;
+
+-- Project resources (0009, V3.1)
+DROP TABLE IF EXISTS project_resources;
 
 -- Messaging (0007, 0008)
 DROP TRIGGER IF EXISTS notification_jobs_payload_frozen ON notification_jobs;
@@ -62,7 +67,7 @@ DROP TYPE IF EXISTS setup_grant_purpose;
 DROP TYPE IF EXISTS setup_grant_status;
 DROP TYPE IF EXISTS transfer_status;
 
--- Forget that 0004-0008 were applied (Drizzle picks pending migrations by their timestamp), so a later
+-- Forget that 0004-0009 were applied (Drizzle picks pending migrations by their timestamp), so a later
 -- `npm run db:migrate` runs them again. 1796145070255 is the timestamp of 0004_v3_ownership.
 DELETE FROM drizzle.__drizzle_migrations WHERE created_at >= 1796145070255;
 

@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronsUpDown, ListChecks, Plus, Sun, Users, type LucideIcon } from 'lucide-react'
+import { CalendarDays, ChevronsUpDown, Library, ListChecks, Plus, Sun, Users, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { Avatar } from '@/components/ui/Avatar'
@@ -15,6 +15,7 @@ const NAV: { to: string; label: string; icon: LucideIcon }[] = [
   { to: '/today', label: 'Today', icon: Sun },
   { to: '/tasks', label: 'Tasks', icon: ListChecks },
   { to: '/calendar', label: 'Calendar', icon: CalendarDays },
+  { to: '/resources', label: 'Resources', icon: Library },
   { to: '/team', label: 'Team', icon: Users },
 ]
 
@@ -131,7 +132,7 @@ export function AppShell() {
 
       <nav
         aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
       >
         {NAV.map(({ to, label, icon: Icon }) => (
           <NavLink

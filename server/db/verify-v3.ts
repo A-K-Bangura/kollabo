@@ -136,11 +136,29 @@ export async function verifyV3(db: Database): Promise<VerifyCheck[]> {
     'The daily job removes finished phone checks after a week. If this is non-zero the daily job has not been running.',
   )
 
+  // V3.1 (migration 0009): project resources. A deployment on V3.1 code needs the table.
+  const hasResources = (await rows<{ present: boolean }>(db, sql`select to_regclass('public.project_resources') is not null as present`))[0]?.present === true
+  add(
+    'V3.1 migration not applied (no project_resources table)',
+    hasResources ? 0 : 1,
+    'failure',
+    'The Resources page needs migration 0009. Run `npm run db:migrate` against this database, then run this check again.',
+  )
+  if (hasResources) {
+    add(
+      'Resource links that are not http(s) addresses',
+      await count(db, sql`select count(*)::int as n from project_resources where url !~* '^https?://'`),
+      'failure',
+      'Resources must be plain web addresses. The database normally refuses anything else, so this means a constraint was dropped.',
+    )
+  }
+
   for (const [label, query] of [
     ['Collabos', 'projects'],
     ['Verified WhatsApp numbers', 'member_whatsapp_contacts'],
     ['Messages in the outbox', 'notification_jobs'],
     ['Ownership history entries', 'ownership_history'],
+    ...(hasResources ? ([['Resource links (V3.1)', 'project_resources']] as const) : []),
   ] as const) {
     checks.push({
       name: `Rows: ${label}`,
