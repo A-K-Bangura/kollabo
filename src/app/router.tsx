@@ -11,6 +11,7 @@ import { WhoAreYouPage } from '@/features/session/WhoAreYouPage'
 import { SuspendedPage } from '@/features/suspended/SuspendedPage'
 import { TasksPage } from '@/features/tasks/TasksPage'
 import { TeamPage } from '@/features/team/TeamPage'
+import { WhatsappStepPage } from '@/features/whatsapp/WhatsappStepPage'
 import { TodayPage } from '@/features/today/TodayPage'
 
 export const router = createBrowserRouter([
@@ -34,6 +35,8 @@ export const router = createBrowserRouter([
         // ...and the app itself also needs to know who is acting.
         element: <MemberGate />,
         children: [
+          // The optional "WhatsApp reminders?" step after joining: a full page of its own, outside the app's navigation.
+          { path: '/welcome', element: <WhatsappStepPage /> },
           {
             element: <AppShell />,
             children: [

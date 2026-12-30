@@ -48,6 +48,8 @@ One additive migration (`0009`, a single new table). Nothing else changes, nothi
 | Public sign-up | The owner can turn on a **public link** (`/join/…`) with a **membership limit**. Strangers see only a name, description and places left, enter a display name (and agree to guidelines if the owner wrote any), and are in. The last place closes the link; reopening is the owner's explicit choice. Closing never signs anyone out. Works for either mode. Capacity is enforced under a row lock and again by a database trigger; a retried sign-up never makes a second member. |
 | Managed Collabos | Chosen **when a Collabo is created** (Collaborative stays the default and never changes). Every person has a **personal access code** (shown once, kept only as a hash). The server, not a picked name, decides who is acting; participants can read everything and change only their own progress and notes, the organiser manages. Reset, removal, logout and ownership transfer are covered. |
 
+After joining (either mode) people are offered an **optional, skippable WhatsApp step** to add and verify their number; it only appears when live sending is on and they have no number yet, and it is shown once per person per device.
+
 No new environment variable. Two additive migrations (`0010`, `0011`). Everything is in [`docs/V3_2_ENROLLMENT_AND_MANAGED.md`](docs/V3_2_ENROLLMENT_AND_MANAGED.md), including what to confirm before the first public programme.
 
 ## How it fits together
