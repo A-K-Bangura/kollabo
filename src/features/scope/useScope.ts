@@ -57,6 +57,7 @@ export function projectKeysFor(keyPrefix: readonly string[]) {
     members: [...keyPrefix, 'members'] as const,
     tasks: [...keyPrefix, 'tasks'] as const,
     resources: [...keyPrefix, 'resources'] as const,
+    enrollment: [...keyPrefix, 'enrollment'] as const,
     taskPrefix: [...keyPrefix, 'task'] as const,
     task: (id: string) => [...keyPrefix, 'task', id] as const,
     taskActivity: (id: string) => [...keyPrefix, 'task', id, 'activity'] as const,

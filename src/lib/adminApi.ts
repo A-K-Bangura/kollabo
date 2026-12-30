@@ -13,6 +13,7 @@ import type {
   AdminOverviewDto,
   AdminProfileDto,
   AdminProjectSummaryDto,
+  EnrollmentDto,
   Paged,
 } from '@shared/types'
 import { request } from './api'
@@ -67,6 +68,11 @@ export const adminApi = {
     request<Paged<AdminProjectSummaryDto>>('GET', '/api/admin/projects', {
       query: { ...query },
     }),
+  /* Public sign-up: look, and switch it off (never on). */
+  enrollment: (id: string) =>
+    request<{ enrollment: EnrollmentDto }>('GET', `${projectPath(id)}/enrollment`).then((r) => r.enrollment),
+  updateEnrollment: (id: string, action: 'close' | 'disable' | 'rotate', reason: string) =>
+    request<{ enrollment: EnrollmentDto }>('POST', `${projectPath(id)}/enrollment`, { body: { action, reason } }).then((r) => r.enrollment),
   getProject: (id: string) =>
     request<{ project: AdminProjectSummaryDto }>('GET', projectPath(id)).then((r) => r.project),
 

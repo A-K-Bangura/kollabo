@@ -12,6 +12,7 @@ import { router } from './router'
 
 /** Screens that are meant to be seen without a session. */
 const PUBLIC_PATHS = new Set(['/', '/new', '/suspended', '/collabos'])
+const isPublicPath = (pathname: string) => PUBLIC_PATHS.has(pathname) || pathname.startsWith('/join/')
 
 /** Owns the query client so a lost session can reset everything and return to the front door. */
 function QueryProvider() {
@@ -23,7 +24,7 @@ function QueryProvider() {
 
     const onSessionLost = () => {
       // Public screens handle "not signed in" themselves; acting here would loop.
-      if (PUBLIC_PATHS.has(router.state.location.pathname)) return
+      if (isPublicPath(router.state.location.pathname)) return
       // Many requests can fail at once when the code is regenerated: react once.
       if (handling) return
       handling = true
@@ -38,7 +39,7 @@ function QueryProvider() {
     }
 
     const onSuspended = () => {
-      if (PUBLIC_PATHS.has(router.state.location.pathname)) return
+      if (isPublicPath(router.state.location.pathname)) return
       if (handling) return
       handling = true
       // Nothing from a suspended Collabo should linger on screen; the session itself stays

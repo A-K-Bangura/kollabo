@@ -3,15 +3,17 @@ import { LIMITS } from '@shared/constants'
 import { ownerSecretProblem } from '@shared/owner-secret'
 import { personNameSchema, projectNameSchema } from '@shared/schemas'
 import type { CreateProjectResponse } from '@shared/types'
-import { ArrowLeft, Check, Copy } from 'lucide-react'
+import { ArrowLeft, Check, Copy, ShieldCheck, Users } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { z } from 'zod'
 import { Button } from '@/components/ui/Button'
+import { cn } from '@/lib/cn'
 import { TextAreaField, TextField } from '@/components/ui/fields'
 import { parseNameList } from '@/features/team/names'
+import { CredentialReveal } from '@/features/managed/CredentialReveal'
 import { useCreateProject, useReportError } from '@/features/session/hooks'
 import { copyToClipboard } from '@/lib/clipboard'
 
@@ -48,11 +50,96 @@ const formSchema = z
 
 type FormValues = z.infer<typeof formSchema>
 
+type Mode = 'collaborative' | 'managed'
+
+const MODES: { value: Mode; title: string; detail: string; icon: typeof Users }[] = [
+  {
+    value: 'collaborative',
+    title: 'Collaborative',
+    detail: 'One shared code for a team you trust. Everyone can add and change things.',
+    icon: Users,
+  },
+  {
+    value: 'managed',
+    title: 'Managed',
+    detail: 'For classes, programmes and events. Each person gets their own access code, and only you can create and change tasks.',
+    icon: ShieldCheck,
+  },
+]
+
+/** Collaborative stays the default. The choice is made once: a Collabo can't be converted later. */
+function ModePicker({ value, onChange }: { value: Mode; onChange: (mode: Mode) => void }) {
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="mb-1 text-sm font-medium">How will it be run?</legend>
+      {MODES.map(({ value: option, title, detail, icon: Icon }) => (
+        <label
+          key={option}
+          className={cn(
+            'flex cursor-pointer items-start gap-3 rounded-2xl border p-3.5 transition',
+            value === option ? 'border-accent bg-accent-soft' : 'border-line bg-surface hover:border-muted/50',
+          )}
+        >
+          <input
+            type="radio"
+            name="mode"
+            value={option}
+            checked={value === option}
+            onChange={() => onChange(option)}
+            className="mt-1 size-4 shrink-0 accent-[var(--color-accent)]"
+          />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-2 text-[15px] font-semibold">
+              <Icon className="size-4" aria-hidden />
+              {title}
+            </span>
+            <span className="mt-0.5 block text-sm text-muted">{detail}</span>
+          </span>
+        </label>
+      ))}
+      <p className="text-xs text-muted">This can’t be changed once the Collabo is created.</p>
+    </fieldset>
+  )
+}
+
 function CreatedView({ created, onEnter }: { created: CreateProjectResponse; onEnter: () => void }) {
   const [copied, setCopied] = useState(false)
 
+  if (created.credentials) {
+    const [mine, ...others] = created.credentials
+    return (
+      <div className="flex flex-col items-center text-center">
+        <span className="mb-4 flex size-12 items-center justify-center rounded-full bg-success-soft text-success">
+          <Check className="size-6" aria-hidden />
+        </span>
+        <h1 className="text-2xl font-semibold tracking-tight">Managed Collabo created!</h1>
+        <p className="mt-1 max-w-full text-lg text-muted [overflow-wrap:anywhere]">{created.project.name}</p>
+
+        <p className="mt-8 text-xs font-semibold uppercase tracking-[0.14em] text-muted">Your personal access code</p>
+        <div className="mt-2 w-full">
+          <CredentialReveal codes={[{ name: mine!.name, code: mine!.code }]} intro="This is how you get back in from another phone or browser." />
+        </div>
+        {others.length > 0 && (
+          <details className="mt-6 w-full text-left">
+            <summary className="cursor-pointer text-sm font-medium text-accent">Codes for the {others.length} {others.length === 1 ? 'person' : 'people'} you added</summary>
+            <div className="mt-3">
+              <CredentialReveal codes={others.map((other) => ({ name: other.name, code: other.code }))} />
+            </div>
+          </details>
+        )}
+        <p className="mt-6 rounded-xl bg-raised px-4 py-3 text-sm text-muted">
+          There’s no shared code for a Managed Collabo. To add more people, use Team → Add: each gets their own. You’re the owner: the PIN or
+          passphrase you chose protects adding people, handing the Collabo over and resetting codes. We can’t show it again.
+        </p>
+        <Button size="lg" className="mt-8 w-full" onClick={onEnter}>
+          I’ve saved my code: enter Collabo
+        </Button>
+      </div>
+    )
+  }
+
   const copy = async () => {
-    if (await copyToClipboard(created.accessCode)) {
+    if (created.accessCode && (await copyToClipboard(created.accessCode))) {
       setCopied(true)
       toast.success('Code copied')
       window.setTimeout(() => setCopied(false), 2000)
@@ -106,6 +193,7 @@ export function CreateCollaboPage() {
   const create = useCreateProject()
   const report = useReportError()
   const [created, setCreated] = useState<CreateProjectResponse | null>(null)
+  const [mode, setMode] = useState<Mode>('collaborative')
 
   const { register, handleSubmit, formState } = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -119,6 +207,7 @@ export function CreateCollaboPage() {
         creatorName: values.creatorName,
         memberNames: parseNameList(values.teammates).names,
         ownerSecret: values.ownerSecret,
+        mode,
       },
       { onSuccess: setCreated, onError: report },
     )
@@ -143,6 +232,7 @@ export function CreateCollaboPage() {
           <p className="mt-1 text-[15px] text-muted">One shared place for what needs doing. Takes a minute.</p>
 
           <form onSubmit={onSubmit} noValidate className="mt-8 flex flex-col gap-5">
+            <ModePicker value={mode} onChange={setMode} />
             <TextField
               label="Collabo name"
               placeholder="e.g. UniVybe Website"

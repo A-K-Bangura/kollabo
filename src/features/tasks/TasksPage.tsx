@@ -5,6 +5,7 @@ import { RefreshBar } from '@/components/layout/RefreshBar'
 import { Button } from '@/components/ui/Button'
 import { EmptyState, ErrorState, TaskListSkeleton } from '@/components/ui/feedback'
 import { useProjectScope } from '@/features/scope/useScope'
+import { useCanManage } from '@/features/session/context'
 import { cn } from '@/lib/cn'
 import { todayKey } from '@/lib/dates'
 import { useNow } from '@/lib/useNow'
@@ -26,6 +27,7 @@ export function TasksView() {
   const tasks = useTasksQuery()
   const { me } = useProjectScope()
   const { openNew } = useTaskSheet()
+  const canManage = useCanManage()
   const [params, setParams] = useSearchParams()
   const now = useNow(60_000)
   const today = todayKey(new Date(now))
@@ -82,7 +84,7 @@ export function TasksView() {
           <EmptyState
             {...EMPTY_FILTER_COPY[tasks.data.length === 0 ? 'all' : filter]}
             action={
-              tasks.data.length === 0 ? <Button onClick={() => openNew()}>Add a task</Button> : undefined
+              tasks.data.length === 0 && canManage ? <Button onClick={() => openNew()}>Add a task</Button> : undefined
             }
           />
         ))}

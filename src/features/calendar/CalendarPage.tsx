@@ -17,6 +17,7 @@ import { EmptyState, ErrorState, Skeleton } from '@/components/ui/feedback'
 import { useTasksQuery } from '@/features/tasks/hooks'
 import { groupByDueDate, isOverdue } from '@/features/tasks/lib'
 import { TaskList } from '@/features/tasks/TaskList'
+import { useCanManage } from '@/features/session/context'
 import { useTaskSheet } from '@/features/tasks/useTaskSheet'
 import { cn } from '@/lib/cn'
 import { parseDateKey, toDateKey, todayKey } from '@/lib/dates'
@@ -28,6 +29,7 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 export function CalendarPage() {
   const tasks = useTasksQuery()
   const { openNew } = useTaskSheet()
+  const canManage = useCanManage()
   const now = useNow(60_000)
   const today = todayKey(new Date(now))
 
@@ -148,10 +150,12 @@ export function CalendarPage() {
           <h2 id="day-heading" className="text-base font-semibold">
             {format(parseDateKey(selected), 'EEEE, MMMM d')}
           </h2>
-          <Button variant="secondary" size="sm" onClick={() => openNew(selected)}>
-            <Plus className="size-4" aria-hidden />
-            Add task
-          </Button>
+          {canManage && (
+            <Button variant="secondary" size="sm" onClick={() => openNew(selected)}>
+              <Plus className="size-4" aria-hidden />
+              Add task
+            </Button>
+          )}
         </div>
 
         {tasks.isError && <ErrorState message={tasks.error.message} onRetry={() => void tasks.refetch()} />}

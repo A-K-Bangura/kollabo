@@ -10,7 +10,7 @@ import { adminApi } from '@/lib/adminApi'
 import { cn } from '@/lib/cn'
 import { relativeTime } from '@/lib/dates'
 import { adminKeys } from './hooks'
-import { AdminRefresh, ProjectStatusPill } from './ui'
+import { AdminRefresh, ModePill, ProjectStatusPill } from './ui'
 
 const STATUS_FILTERS = [{ value: 'all', label: 'All' }, ...PROJECT_STATUSES.map((s) => ({ value: s, label: s[0]!.toUpperCase() + s.slice(1) }))]
 
@@ -173,6 +173,7 @@ export function ProjectDirectoryPage() {
                 <span className="flex min-w-0 flex-1 items-center gap-2">
                   <span className="truncate text-base font-medium">{project.name}</span>
                   <ProjectStatusPill status={project.status} />
+                  <ModePill mode={project.mode} />
                 </span>
                 <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-muted">
                   <span>

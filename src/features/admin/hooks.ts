@@ -14,6 +14,7 @@ export const adminKeys = {
   ownershipQueue: ['admin', 'ownership-queue'] as const,
   ownership: (id: string) => ['admin', 'ownership', id] as const,
   contacts: (id: string) => ['admin', 'contacts', id] as const,
+  enrollment: (id: string) => ['admin', 'enrollment', id] as const,
   notifications: ['admin', 'notifications'] as const,
   jobs: ['admin', 'jobs'] as const,
 }

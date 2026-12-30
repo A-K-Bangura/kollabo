@@ -2,6 +2,7 @@ import { createBrowserRouter, Navigate } from 'react-router'
 import { AppShell } from '@/components/layout/AppShell'
 import { CalendarPage } from '@/features/calendar/CalendarPage'
 import { CollabosPage } from '@/features/collabos/CollabosPage'
+import { JoinPage } from '@/features/enrollment/JoinPage'
 import { LandingPage } from '@/features/landing/LandingPage'
 import { CreateCollaboPage } from '@/features/projects/CreateCollaboPage'
 import { ResourcesPage } from '@/features/resources/ResourcesPage'
@@ -17,6 +18,8 @@ export const router = createBrowserRouter([
   { path: '/new', element: <CreateCollaboPage /> },
   { path: '/suspended', element: <SuspendedPage /> },
   { path: '/collabos', element: <CollabosPage /> },
+  // Public: anyone holding a sign-up link, no session needed.
+  { path: '/join/:token', element: <JoinPage /> },
   {
     // The admin area is its own chunk, fetched only when someone goes to /admin.
     path: '/admin/*',

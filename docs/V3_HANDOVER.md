@@ -9,6 +9,9 @@ decisions made) and the spec, [`COLLABO_V3_OWNERSHIP_AND_NOTIFICATIONS.md`](COLL
 > (`APP_BASE_URL`), which **live sending now requires**; see step 2a of the checklist below. The counts in section 1
 > are V3's; V3.1's are in its own document (43 files, 782 tests in total).
 
+> **V3.2 (public sign-up and Managed Collabos)** is documented in
+> [`V3_2_ENROLLMENT_AND_MANAGED.md`](V3_2_ENROLLMENT_AND_MANAGED.md): two more additive migrations (`0010`, `0011`), no new setting.
+
 **Bottom line.** Everything in the spec's scope is implemented and tested. **No message has ever been
 sent to a real person by this code.** No Ziph key, channel, plan or consenting recipient was available,
 so the provider integration is verified against the reference's documented responses and a scripted

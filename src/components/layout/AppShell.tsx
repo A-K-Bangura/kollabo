@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button'
 import { LogoMark, Wordmark } from '@/components/ui/Logo'
 import { InstallBanner } from './InstallBanner'
 import { CollaboSwitcher } from '@/features/collabos/CollaboSwitcher'
-import { useCurrentMember, useCurrentProject } from '@/features/session/context'
+import { useCanManage, useCurrentMember, useCurrentProject } from '@/features/session/context'
 import { TaskSheet } from '@/features/tasks/TaskSheet'
 import { useTaskSheet } from '@/features/tasks/useTaskSheet'
 import { cn } from '@/lib/cn'
@@ -24,10 +24,12 @@ export function AppShell() {
   const project = useCurrentProject()
   const member = useCurrentMember()
   const { openNew } = useTaskSheet()
+  const canManage = useCanManage()
   // The floating button belongs on the task lists. Calendar has its own date-aware
   // "Add task", and Team has no tasks to add to.
   const { pathname } = useLocation()
-  const showNewTaskButton = pathname === '/today' || pathname === '/tasks'
+  // In a Managed Collabo only the organiser creates tasks.
+  const showNewTaskButton = canManage && (pathname === '/today' || pathname === '/tasks')
   const [switching, setSwitching] = useState(false)
 
   return (
@@ -54,10 +56,12 @@ export function AppShell() {
           </button>
         </div>
 
-        <Button onClick={() => openNew()} className="w-full">
-          <Plus className="size-4" aria-hidden />
-          New task
-        </Button>
+        {canManage && (
+          <Button onClick={() => openNew()} className="w-full">
+            <Plus className="size-4" aria-hidden />
+            New task
+          </Button>
+        )}
 
         <nav aria-label="Main" className="flex flex-col gap-1">
           {NAV.map(({ to, label, icon: Icon }) => (

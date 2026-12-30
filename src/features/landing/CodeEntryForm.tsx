@@ -1,8 +1,8 @@
-import { CODE_EXAMPLE, formatAccessCodeInput, normalizeAccessCode } from '@shared/access-code'
 import { useId, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { Button } from '@/components/ui/Button'
 import { useEnterCode } from '@/features/session/hooks'
+import { ANY_CODE_EXAMPLE, formatAnyCodeInput, normalizeAnyCode } from './codes'
 
 /** Enter a project code to join a Collabo. Used on the front door and on the "Your Collabos" page. */
 export function CodeEntryForm({ buttonLabel = 'Enter Collabo' }: { buttonLabel?: string }) {
@@ -15,9 +15,9 @@ export function CodeEntryForm({ buttonLabel = 'Enter Collabo' }: { buttonLabel?:
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    const normalized = normalizeAccessCode(code)
+    const normalized = normalizeAnyCode(code)
     if (!normalized) {
-      setFormatError(`Enter a code like ${CODE_EXAMPLE}`)
+      setFormatError(`Enter a code like ${ANY_CODE_EXAMPLE}`)
       return
     }
     setFormatError(null)
@@ -29,17 +29,17 @@ export function CodeEntryForm({ buttonLabel = 'Enter Collabo' }: { buttonLabel?:
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-3">
       <label htmlFor={inputId} className="sr-only">
-        Project code
+        Project code or personal access code
       </label>
       <input
         id={inputId}
         value={code}
         onChange={(event) => {
-          setCode(formatAccessCodeInput(event.target.value))
+          setCode(formatAnyCodeInput(event.target.value))
           setFormatError(null)
           if (enter.isError) enter.reset()
         }}
-        placeholder="Enter project code"
+        placeholder="Enter project or access code"
         autoComplete="off"
         autoCapitalize="characters"
         autoCorrect="off"

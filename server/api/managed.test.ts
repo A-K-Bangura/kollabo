@@ -369,6 +369,46 @@ describe('ALL and ANY tasks, notes and contact settings keep their rules', () =>
   })
 })
 
+describe('a programme: the roster is a snapshot, and late joiners are added on purpose', () => {
+  it('Day 0 is assigned to who is in; a late joiner is added by the organiser; Day 1 covers everyone then', async () => {
+    const team = await managed([], 'Programme')
+    const { token } = await openEnrollment(team, { limit: 31 })
+    const joinAs = async (name: string) => {
+      const phone = new TestClient()
+      const joined = await join(phone, token, name)
+      expect(joined.status).toBe(201)
+      return { phone, id: joined.body.member.id }
+    }
+    const early = await joinAs('Early Bird')
+    const day0 = await createTask(team.client, { title: 'Day 0: onboarding', assigneeIds: [team.creator.id, early.id], assignmentMode: 'all' })
+
+    // Someone joins after Day 0 was assigned: they can see it, but it is not theirs until the organiser adds them.
+    const late = await joinAs('Late Joiner')
+    expect((await tasksOf(late.phone)).map((item) => item.title)).toEqual(['Day 0: onboarding'])
+    const notYet = await setStatus(late.phone, day0, late.id, 'completed')
+    expect(notYet.status).toBe(404)
+
+    const patched = await team.client.patch<{ task: TaskDto }>(`/api/tasks/${day0.id}`, {
+      body: { expectedVersion: day0.version, assigneeIds: [team.creator.id, early.id, late.id] },
+    })
+    expect(patched.status).toBe(200)
+    const nowTheirs = await setStatus(late.phone, patched.body.task, late.id, 'completed')
+    expect(nowTheirs.status).toBe(200)
+    // The others' parts are exactly as they were: completing one person's part does not complete anyone else's.
+    const after = (await tasksOf(team.client))[0]!
+    expect(after.status).not.toBe('completed')
+    expect(after.assignees.filter((assignee) => assignee.status === 'completed').map((assignee) => assignee.memberId)).toEqual([late.id])
+
+    // Day 1 is the whole current roster, each completing independently.
+    const roster = (await team.client.get<{ members: MemberDto[] }>('/api/members')).body.members.filter((member) => member.isActive)
+    const day1 = await createTask(team.client, { title: 'Day 1', assigneeIds: roster.map((member) => member.id), assignmentMode: 'all' })
+    expect(day1.assignees.map((assignee) => assignee.memberId).sort()).toEqual(roster.map((member) => member.id).sort())
+    const first = await setStatus(early.phone, day1, early.id, 'completed')
+    expect((first.body as { task: TaskDto }).task.status).not.toBe('completed')
+    expect((first.body as { task: TaskDto }).task.assignees.find((assignee) => assignee.memberId === late.id)!.status).toBe('todo')
+  })
+})
+
 describe('notifications still go only to people who opted in', () => {
   it('joining sends nothing, a retry sends nothing, and an assignment reaches only the opted-in assignee, once', async () => {
     installFakeProvider()
