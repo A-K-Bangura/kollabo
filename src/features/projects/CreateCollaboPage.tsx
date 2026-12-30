@@ -217,7 +217,7 @@ export function CreateCollaboPage() {
     <main className="mx-auto min-h-dvh w-full max-w-md px-6 py-8">
       {created ? (
         <div className="pt-10">
-          <CreatedView created={created} onEnter={() => void navigate('/today')} />
+          <CreatedView created={created} onEnter={() => void navigate('/welcome')} />
         </div>
       ) : (
         <>

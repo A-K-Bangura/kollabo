@@ -62,7 +62,8 @@ export function WhoAreYouPage() {
   const proceed = () => {
     if (!chosen) return
     selectMember(project.id, chosen)
-    void navigate('/today', { replace: true })
+    // After choosing a name: the optional WhatsApp step (it passes straight through when it is not useful).
+    void navigate('/welcome', { replace: true })
   }
 
   // A Managed Collabo already knows who you are from your access code: there is nothing to pick.

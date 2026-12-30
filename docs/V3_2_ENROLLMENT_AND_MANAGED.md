@@ -84,6 +84,18 @@ organiser (tested).
   owner becomes an ordinary participant immediately. Administrator reassignment needs the same.
 - Platform administration is unchanged and keeps full reach (it never goes through the participant policy).
 
+### Optional WhatsApp step after joining (both modes)
+After someone joins (chooses their name, joins through the sign-up link, creates a Collabo, or signs in on a new device
+with a personal access code) they are offered **"Get your reminders on WhatsApp?"** at `/welcome`: the same verification
+as Team → WhatsApp reminders (a code sent to their number, an explicit agreement, only a masked number shown afterwards)
+with **Skip for now** always there. It is deliberately never in the way:
+- it appears **only when a number can really be checked** (live sending on) and the person has **no number yet**;
+  with sending off, in test mode, paused or half set up it is not a screen at all, they simply land on Today;
+- it is shown **once per person per device**; skipping is final until they choose to set a number up in Team;
+- joining sends **nothing** by itself; the only message is the verification code they ask for;
+- in a Managed Collabo the number is saved for the signed-in participant (taken from the session, never from a name or
+  header), and starting a check on someone else's behalf is refused (`MEMBER_MISMATCH`).
+
 ---
 
 ## 3. Migrations (additive; nothing dropped, no row rewritten)
@@ -181,8 +193,9 @@ New error codes: `ENROLLMENT_UNAVAILABLE|CLOSED|FULL|ATTEMPT_MISMATCH|CONFLICT`,
 | Check | Result |
 | --- | --- |
 | `tsc -b`, `oxlint` | clean |
-| `vitest run` | **48 files, 891 tests, all passing** (V3.1: 43 / 782) |
+| `vitest run` | **49 files, 901 tests, all passing** (V3.1: 43 / 782) |
 | Real PostgreSQL (throwaway server) | 30 simultaneous sign-ups for 5 places → exactly 5; the very last place → exactly one of 12 (4 rounds); 10 simultaneous submissions of one sign-up → 1 member; sign-ups + by-hand adds + reactivations share the limit; the trigger alone holds the limit against 20 simultaneous raw inserts; migrations 0010/0011 and all three rollback scripts. Run 3× in a row. |
+| Chromium, WhatsApp step (a stand-in provider that records messages; nothing is sent) | **24/24 with live sending on** (offered after creating, choosing a name, joining through the link, and Managed code sign-in on a new device; add-and-verify works; skip is final on that device; a saved number skips it; the number is masked everywhere; only verification codes were sent, each ending with the site address) and **6/6 with sending off** (the step never appears). |
 | Chromium, real handlers, real PostgreSQL | **Collaborative 25/25** (create, turn on with PIN, public page on a 360 px phone, an interrupted request retried and a reload that finishes it, each leaving exactly one member; full; reopen; replaced link) and **Managed 41/41** (creation with codes, participant sees no management controls, server refuses hand-made requests, joining shows the code once and a reload brings it back, second-device sign-in, reset ends sessions, sign-out, administrator panel). |
 
 Acceptance table from the brief, with where each is proven: legacy Collaborative unchanged (`enrollment.test`,
@@ -213,7 +226,8 @@ changes, it fails until the reviewed table is edited on purpose.
    window signs out, the old code is refused.
 5. **Interrupted network**: in the browser's developer tools set the network to *Offline* just after pressing *Join*,
    then back online and press *Try again* (or reload): one member, not two.
-6. **One-day rehearsal**: create "Day 0" for everyone (*Select everyone*), have two people mark their own part done
+6. **WhatsApp step**: it only appears when live sending is configured on that database (otherwise people go straight to Today, by design). To see it you need `ZIPH_SEND_ENABLED=true` with a Ziph key and `CONTACT_ENCRYPTION_KEY`: use a number of your own, never a participant's.
+7. **One-day rehearsal**: create "Day 0" for everyone (*Select everyone*), have two people mark their own part done
    (the task is done only when all are), join one more person, then add them to Day 0 from *Edit*.
 
 ---

@@ -21,7 +21,9 @@ export function CodeEntryForm({ buttonLabel = 'Enter Collabo' }: { buttonLabel?:
       return
     }
     setFormatError(null)
-    enter.mutate(normalized, { onSuccess: () => void navigate('/today') })
+    // A personal access code opens a Managed Collabo as that person: offer the optional WhatsApp step (it passes straight
+    // through if they already have a number, or have seen it on this device). A shared code goes where it always went.
+    enter.mutate(normalized, { onSuccess: (project) => void navigate(project.mode === 'managed' ? '/welcome' : '/today') })
   }
 
   const error = formatError ?? enter.error?.message ?? null

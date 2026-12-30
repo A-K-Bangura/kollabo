@@ -102,7 +102,8 @@ export function JoinPage() {
 
   const finish = () => {
     clearAttempt(token)
-    void navigate('/today', { replace: true })
+    // On to the optional WhatsApp step, which passes straight through when it is not useful.
+    void navigate('/welcome', { replace: true })
   }
 
   const submit = async (displayName: string) => {
