@@ -25,6 +25,15 @@ export const CREATE_PROJECT_POLICY: RateLimitPolicy = {
   windowSeconds: 60 * 60,
 }
 
+/**
+ * Public sign-ups per client. Every attempt counts, retries included. It is generous on purpose: a whole cohort on one
+ * mobile carrier can share a single address, and capacity (not this) is what bounds how many people can join.
+ */
+export const ENROLL_POLICY: RateLimitPolicy = { name: 'enroll', maxAttempts: 40, windowSeconds: 15 * 60 }
+
+/** Sign-up links that match nothing, per client: someone probing for links. Only failures count. */
+export const ENROLL_PROBE_POLICY: RateLimitPolicy = { name: 'enroll-probe', maxAttempts: 30, windowSeconds: 15 * 60 }
+
 /** Wrong admin passwords per client. Only failures count. */
 export const ADMIN_SIGN_IN_POLICY: RateLimitPolicy = {
   name: 'admin-sign-in',

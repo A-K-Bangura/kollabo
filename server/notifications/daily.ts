@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
 import type { PgInsertValue } from 'drizzle-orm/pg-core'
 import type { Database } from '../db/client.js'
+import { clearExpiredSealedCredentials } from '../enrollment/service.js'
 import {
   memberPhoneVerifications,
   memberWhatsappContacts,
@@ -33,7 +34,7 @@ export interface DailySummary extends MaterializeSummary {
   transfersExpired: number
   dispatch: DispatchSummary
   reconcile: ReconcileSummary
-  purged: { challenges: number; payloads: number; grants: number }
+  purged: { challenges: number; payloads: number; grants: number; sealedCodes: number }
 }
 
 type Reminder = 'upcoming' | 'overdue'
@@ -209,7 +210,9 @@ export async function purgeExpired(db: Database): Promise<DailySummary['purged']
     .where(and(eq(ownerSetupGrants.status, 'pending'), sql`${ownerSetupGrants.expiresAt} <= now()`))
     .returning({ id: ownerSetupGrants.id })
   await db.delete(ownerProofUses).where(sql`${ownerProofUses.expiresAt} < now() - interval '1 hour'`)
-  return { challenges: challenges.length, payloads: payloads.length, grants: grants.length }
+  // Managed sign-ups keep a sealed copy of a personal code for a few minutes only; anything left is erased.
+  const sealedCodes = await clearExpiredSealedCredentials(db)
+  return { challenges: challenges.length, payloads: payloads.length, grants: grants.length, sealedCodes }
 }
 
 interface DailyOptions {

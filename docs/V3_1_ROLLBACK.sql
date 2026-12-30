@@ -13,6 +13,15 @@
 
 BEGIN;
 
+-- Migrations are forgotten by timestamp, so rolling back 0009 while 0010 and 0011 are applied would leave their
+-- objects behind but forget they exist. Undo V3.2 first.
+DO $$
+BEGIN
+  IF to_regclass('public.project_enrollment') IS NOT NULL THEN
+    RAISE EXCEPTION 'V3.2 is applied: run docs/V3_2_ROLLBACK.sql first';
+  END IF;
+END $$;
+
 DROP TABLE IF EXISTS project_resources;
 
 -- Forget that 0009 was applied (Drizzle picks pending migrations by their timestamp), so a later

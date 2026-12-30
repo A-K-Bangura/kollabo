@@ -17,15 +17,19 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core'
 import {
+  ACCESS_EVENT_KINDS,
   ACTIVITY_ACTIONS,
   ACTOR_TYPES,
   ASSIGNMENT_MODES,
   CONTACT_EVENTS,
   DEFAULT_TIMEZONE,
+  ENROLLMENT_CLOSED_REASONS,
+  ENROLLMENT_STATES,
   JOB_STATUSES,
   NOTIFICATION_EVENTS,
   OWNERSHIP_EVENTS,
   OWNERSHIP_STATES,
+  PROJECT_MODES,
   PROJECT_STATUSES,
   PROVIDER_HEALTH,
   PROVIDER_STATUSES,
@@ -55,6 +59,8 @@ export const taskPriorityEnum = pgEnum('task_priority', TASK_PRIORITIES)
 export const activityActionEnum = pgEnum('activity_action', ACTIVITY_ACTIONS)
 export const assignmentModeEnum = pgEnum('assignment_mode', ASSIGNMENT_MODES)
 export const projectStatusEnum = pgEnum('project_status', PROJECT_STATUSES)
+export const projectModeEnum = pgEnum('project_mode', PROJECT_MODES)
+export const enrollmentStateEnum = pgEnum('enrollment_state', ENROLLMENT_STATES)
 export const actorTypeEnum = pgEnum('actor_type', ACTOR_TYPES)
 export const adminAccountStatusEnum = pgEnum('admin_account_status', ['active', 'deactivated'])
 
@@ -210,6 +216,13 @@ export const projects = pgTable(
     timezone: text('timezone').notNull().default(DEFAULT_TIMEZONE),
     /** When set, nothing is sent for this Collabo (an administrator's pause). */
     notificationsPausedAt: timestamp('notifications_paused_at', { withTimezone: true }),
+    /**
+     * collaborative: the shared code and "who are you" (every Collabo before V3.2, and the default).
+     * managed: each member has a personal access code and the server decides who they are. Never
+     * changes after creation (a trigger refuses it): converting would mean issuing credentials to
+     * people who never asked for them.
+     */
+    mode: projectModeEnum('mode').notNull().default('collaborative'),
   },
   (table) => [
     index('projects_status_idx').on(table.status),
@@ -1084,6 +1097,144 @@ export const notificationPlatform = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [check('notification_platform_singleton', sql`${table.id} = 1`)],
+)
+
+/* -------------------------------------------------------------------------- */
+/* Public enrollment and Managed projects (V3.2)                              */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The owner's public-enrollment and capacity settings for a Collabo. No row means the owner has never
+ * touched them (every Collabo before V3.2): nothing changes for it. `membership_limit` counts ACTIVE members
+ * including the organiser, and is enforced under a row lock in the application and again by a trigger on `members`.
+ */
+export const projectEnrollment = pgTable(
+  'project_enrollment',
+  {
+    projectId: uuid('project_id')
+      .primaryKey()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    state: enrollmentStateEnum('state').notNull().default('disabled'),
+    /** Set exactly when the state is `closed`: the owner closed it, or the last place was taken. */
+    closedReason: text('closed_reason', { enum: ENROLLMENT_CLOSED_REASONS }),
+    /**
+     * The random handle half of the public link. The link is `<link_key>.<mac>`, and the mac is derived from a
+     * server secret, so this column alone (a database leak) is not enough to join anything. Null while disabled.
+     * Rotating the link replaces it.
+     */
+    linkKey: text('link_key').unique(),
+    membershipLimit: integer('membership_limit'),
+    title: text('title'),
+    description: text('description'),
+    guidelines: text('guidelines'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Rises on every change, so two owners editing at once cannot silently overwrite each other. */
+    version: integer('version').notNull().default(1),
+  },
+  (table) => [
+    check('project_enrollment_limit_positive', sql`${table.membershipLimit} is null or ${table.membershipLimit} > 0`),
+    check('project_enrollment_closed_reason', sql`(${table.state} = 'closed') = (${table.closedReason} is not null)`),
+    check('project_enrollment_link_present', sql`(${table.state} = 'disabled') = (${table.linkKey} is null)`),
+  ],
+)
+
+/**
+ * One row per completed public join. The pair (project, attempt id) is unique, so a retry of the same
+ * attempt finds this row instead of creating a second member. `secret_hash` proves the retry comes from whoever
+ * made the attempt; `sealed_credential` (Managed only) is the personal code encrypted under a key that only the
+ * browser's own attempt secret can open, kept for a few minutes so an interrupted response can be recovered.
+ */
+export const enrollmentAttempts = pgTable(
+  'enrollment_attempts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    attemptId: uuid('attempt_id').notNull(),
+    memberId: uuid('member_id').notNull(),
+    secretHash: text('secret_hash').notNull(),
+    /** The name as first submitted (lower case), so the same attempt cannot be replayed under another name. */
+    nameKey: text('name_key').notNull(),
+    sealedCredential: text('sealed_credential'),
+    sealedExpiresAt: timestamp('sealed_expires_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('enrollment_attempts_attempt_unique').on(table.projectId, table.attemptId),
+    foreignKey({
+      name: 'enrollment_attempts_member_fk',
+      columns: [table.memberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    index('enrollment_attempts_sealed_idx').on(table.sealedExpiresAt),
+  ],
+)
+
+/**
+ * A Managed member's personal access code, as a keyed hash only: the code itself can never be read back.
+ * One row per member. `version` is the session epoch: a reset or a revoke ends every session issued earlier.
+ */
+export const memberCredentials = pgTable(
+  'member_credentials',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    memberId: uuid('member_id').notNull(),
+    codeHash: text('code_hash').notNull().unique(),
+    version: integer('version').notNull().default(1),
+    createdAt: createdAt(),
+    /** When the code was last replaced (null if never). */
+    rotatedAt: timestamp('rotated_at', { withTimezone: true }),
+    /** Set when the member is removed: the code stops working and every session ends. */
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  },
+  (table) => [
+    unique('member_credentials_member_unique').on(table.projectId, table.memberId),
+    foreignKey({
+      name: 'member_credentials_member_fk',
+      columns: [table.memberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+  ],
+)
+
+/**
+ * Append-only record of who changed who can get into a Collabo: enrollment settings, the link, credentials
+ * issued, reset or revoked. It never holds a code, a token or a link (triggers refuse UPDATE and DELETE).
+ */
+export const projectAccessEvents = pgTable(
+  'project_access_events',
+  {
+    id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ACCESS_EVENT_KINDS }).notNull(),
+    actorMemberId: uuid('actor_member_id'),
+    actorAdminId: text('actor_admin_id').references(() => adminUsers.id),
+    subjectMemberId: uuid('subject_member_id'),
+    /** Small and secret-free: a limit, a state, a count. */
+    detail: jsonb('detail'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'project_access_events_actor_fk',
+      columns: [table.actorMemberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    foreignKey({
+      name: 'project_access_events_subject_fk',
+      columns: [table.subjectMemberId, table.projectId],
+      foreignColumns: [members.id, members.projectId],
+    }),
+    index('project_access_events_project_idx').on(table.projectId, table.createdAt),
+  ],
 )
 
 export const projectsRelations = relations(projects, ({ many }) => ({

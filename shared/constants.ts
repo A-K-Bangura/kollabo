@@ -51,7 +51,45 @@ export const OWNERSHIP_EVENTS = [
   'secret_changed',
 ] as const
 /** What a fresh owner proof can be used for. A proof is valid for exactly one of these. */
-export const OWNER_ACTIONS = ['transfer.start', 'transfer.cancel', 'settings.update', 'pin.change'] as const
+export const OWNER_ACTIONS = [
+  'transfer.start',
+  'transfer.cancel',
+  'settings.update',
+  'pin.change',
+  /** Open, close, rotate or change the public enrollment link and the membership limit. */
+  'enrollment.configure',
+  /** Add people by hand to a Collabo that is Managed or has enrollment controls. */
+  'members.add',
+  /** Give a Managed member a new personal access code (the old one stops working). */
+  'credential.reset',
+] as const
+
+/**
+ * How a Collabo is run. Collaborative (the default, and every project before V3.2): one shared code, and
+ * people say who they are. Managed: each member has their own personal access code, and what they can do is
+ * decided by the server from that, never by a name they pick. Fixed when the Collabo is created.
+ */
+export const PROJECT_MODES = ['collaborative', 'managed'] as const
+
+/** Public enrollment: `disabled` has no link at all; `open` accepts people; `closed` shows why it does not. */
+export const ENROLLMENT_STATES = ['disabled', 'open', 'closed'] as const
+/** Why a link is closed: the owner closed it, or the last place was taken. */
+export const ENROLLMENT_CLOSED_REASONS = ['owner', 'full'] as const
+
+/** What the append-only access log records (never a code, a token or a name beyond what is already public to members). */
+export const ACCESS_EVENT_KINDS = [
+  'enrollment_enabled',
+  'enrollment_opened',
+  'enrollment_closed',
+  'enrollment_full',
+  'enrollment_disabled',
+  'link_rotated',
+  'limit_changed',
+  'member_enrolled',
+  'credential_issued',
+  'credential_reset',
+  'credential_revoked',
+] as const
 
 /** Why a message exists. `verification_otp` is a phone check, not a task notification. */
 export const NOTIFICATION_EVENTS = ['assignment', 'upcoming', 'overdue', 'completion', 'verification_otp'] as const
@@ -103,6 +141,12 @@ export const LIMITS = {
   resourceTitle: 120,
   resourceUrl: 2048,
   resourceDescription: 500,
+  /** Public enrollment page: the text the owner writes for strangers. */
+  enrollmentTitle: 80,
+  enrollmentDescription: 500,
+  enrollmentGuidelines: 1500,
+  /** A membership limit above this is not a Collabo any more. */
+  membershipLimitMax: 5000,
   /** Free-text justification attached to privileged admin actions. */
   reason: 500,
   /**
@@ -136,6 +180,10 @@ export type SetupGrantPurpose = (typeof SETUP_GRANT_PURPOSES)[number]
 export type SetupGrantStatus = (typeof SETUP_GRANT_STATUSES)[number]
 export type OwnershipEvent = (typeof OWNERSHIP_EVENTS)[number]
 export type OwnerAction = (typeof OWNER_ACTIONS)[number]
+export type ProjectMode = (typeof PROJECT_MODES)[number]
+export type EnrollmentState = (typeof ENROLLMENT_STATES)[number]
+export type EnrollmentClosedReason = (typeof ENROLLMENT_CLOSED_REASONS)[number]
+export type AccessEventKind = (typeof ACCESS_EVENT_KINDS)[number]
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number]
 export type JobStatus = (typeof JOB_STATUSES)[number]
 export type ProviderStatus = (typeof PROVIDER_STATUSES)[number]

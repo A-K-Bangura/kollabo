@@ -116,13 +116,25 @@ export interface Collabo {
   members: MemberDto[]
   /** A member by name. */
   member: (name: string) => MemberDto
-  /** A second browser in the same Collabo, acting as the named member. */
+  /**
+   * A second browser in the same Collabo, acting as the named member. In a Managed Collabo it is genuinely signed in
+   * as that person with their personal access code (there is no other way in).
+   */
   as: (name: string) => TestClient
+  mode: 'collaborative' | 'managed'
+  /** Managed: everyone's personal access code, by name, as issued at creation. */
+  codes: Record<string, string>
 }
 
 /** Creates a Collabo through the public API; the returned client is signed in as its creator. */
 export async function createCollabo(
-  options: { name?: string; creatorName?: string; memberNames?: string[]; ownerSecret?: string } = {},
+  options: {
+    name?: string
+    creatorName?: string
+    memberNames?: string[]
+    ownerSecret?: string
+    mode?: 'collaborative' | 'managed'
+  } = {},
 ): Promise<Collabo> {
   const ownerSecret = options.ownerSecret ?? TEST_OWNER_SECRET
   const client = new TestClient()
@@ -132,11 +144,12 @@ export async function createCollabo(
       creatorName: options.creatorName ?? 'Alhaji',
       memberNames: options.memberNames ?? ['Mariama', 'Ibrahim'],
       ownerSecret,
+      ...(options.mode ? { mode: options.mode } : {}),
     },
   })
   if (result.status !== 201) throw new Error(`createCollabo failed: ${JSON.stringify(result.body)}`)
 
-  const { project, members, creatorMemberId, accessCode } = result.body
+  const { project, members, creatorMemberId, accessCode, credentials } = result.body
   const creator = members.find((member) => member.id === creatorMemberId)
   if (!creator) throw new Error('creator missing from members')
   client.memberId = creator.id
@@ -146,12 +159,51 @@ export async function createCollabo(
     if (!found) throw new Error(`No member named ${name}`)
     return found
   }
+  const codes: Record<string, string> = Object.fromEntries((credentials ?? []).map((issued) => [issued.name, issued.code]))
+  const signedIn = new Map<string, TestClient>()
   const as = (name: string): TestClient => {
+    if (project.mode === 'managed') {
+      const existing = signedIn.get(name)
+      if (existing) return existing
+      throw new Error(`${name} is not signed in: call signInAll() first, or use signInAs(name)`)
+    }
     const copy = client.clone()
     copy.memberId = member(name).id
     return copy
   }
-  return { client, ownerSecret, projectId: project.id, code: accessCode, creator, members, member, as }
+  const collabo: Collabo = {
+    client,
+    ownerSecret,
+    projectId: project.id,
+    code: accessCode ?? '',
+    creator,
+    members,
+    member,
+    as,
+    mode: project.mode,
+    codes,
+  }
+  // A Managed Collabo's people each sign in with their own code, exactly as they would on their own phone.
+  if (project.mode === 'managed') {
+    for (const person of members) {
+      if (person.id === creatorMemberId) {
+        signedIn.set(person.name, client)
+        continue
+      }
+      const browser = await signInWithPersonalCode(codes[person.name]!)
+      browser.memberId = person.id
+      signedIn.set(person.name, browser)
+    }
+  }
+  return collabo
+}
+
+/** Signs a fresh browser in with a Managed member's personal access code. */
+export async function signInWithPersonalCode(code: string): Promise<TestClient> {
+  const client = new TestClient()
+  const result = await client.post('/api/session', { body: { code } })
+  if (result.status !== 200) throw new Error(`personal sign-in failed: ${JSON.stringify(result.body)}`)
+  return client
 }
 
 /** Signs a fresh browser in with a code, as a teammate would. */

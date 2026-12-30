@@ -1,9 +1,11 @@
-import { and, eq } from 'drizzle-orm'
-import { MEMBER_HEADER, type OwnershipState } from '../shared/constants.js'
+import { and, eq, isNull } from 'drizzle-orm'
+import { MEMBER_HEADER, type OwnershipState, type ProjectMode } from '../shared/constants.js'
+import type { ViewerDto } from '../shared/types.js'
 import { uuidSchema } from '../shared/schemas.js'
 import type { Access } from './access.js'
+import type { ProofClaims } from './ownership/proof.js'
 import type { Actor } from './actors.js'
-import { members, projects } from './db/schema.js'
+import { memberCredentials, members, projects } from './db/schema.js'
 import { ApiError } from './errors.js'
 import type { Handler, RequestContext } from './http.js'
 import {
@@ -15,6 +17,7 @@ import {
   type Wallet,
   type WalletEntry,
 } from './security/session.js'
+import type { Database } from './db/client.js'
 
 export interface ProjectSession {
   /** Always derived from the verified session, never from client input. */
@@ -26,6 +29,50 @@ export interface ProjectSession {
   ownershipState: OwnershipState
   /** Rises whenever owner credentials change hands or are reset; ends every outstanding owner proof. */
   ownerCredentialVersion: number
+  mode: ProjectMode
+  /**
+   * Managed Collabos: the member this session is signed in as, verified against their personal access code on EVERY
+   * request. Null for Collaborative ones, where nothing about "who" is verified.
+   */
+  member: { id: string; name: string } | null
+  /** `owner` / `participant` are only ever decided for a Managed session; a Collaborative one is a `collaborator`. */
+  role: ViewerDto['role']
+}
+
+/** What the screens may offer this caller. The server enforces the same rules on every route regardless. */
+export function viewerOf(session: Pick<ProjectSession, 'member' | 'role'>): ViewerDto {
+  return {
+    memberId: session.member?.id ?? null,
+    role: session.role,
+    canManage: session.role !== 'participant',
+  }
+}
+
+/**
+ * A Managed entry is only as good as the personal access code behind it: the code must still exist and not be
+ * revoked, its epoch must be the one this entry was issued under (a reset or removal bumps it), and the member must
+ * still be active. Returns the member, or null if the entry no longer counts.
+ */
+export async function verifyManagedEntry(
+  db: Database,
+  projectId: string,
+  entry: Pick<WalletEntry, 'memberId' | 'credentialVersion'>,
+): Promise<{ id: string; name: string } | null> {
+  if (!entry.memberId || entry.credentialVersion === undefined) return null
+  const [row] = await db
+    .select({ id: members.id, name: members.name })
+    .from(memberCredentials)
+    .innerJoin(members, and(eq(members.id, memberCredentials.memberId), eq(members.projectId, memberCredentials.projectId)))
+    .where(
+      and(
+        eq(memberCredentials.projectId, projectId),
+        eq(memberCredentials.memberId, entry.memberId),
+        eq(memberCredentials.version, entry.credentialVersion),
+        isNull(memberCredentials.revokedAt),
+        eq(members.isActive, true),
+      ),
+    )
+  return row ?? null
 }
 
 /** What a project's current state means for a wallet entry that was issued earlier. */
@@ -38,11 +85,13 @@ export type EntryState = 'ok' | 'suspended' | 'ended'
  */
 export function entryState(
   entry: WalletEntry,
-  project: { sessionVersion: number; status: 'active' | 'suspended' | 'deleted' } | undefined,
+  project: { sessionVersion: number; status: 'active' | 'suspended' | 'deleted'; mode?: ProjectMode } | undefined,
   nowMs = Date.now(),
 ): EntryState {
   if (!project || project.status === 'deleted') return 'ended'
   if (project.sessionVersion !== entry.version || entry.expiresAt <= nowMs) return 'ended'
+  // A Managed Collabo has no shared code: an entry that is not tied to a member cannot be real.
+  if (project.mode === 'managed' && (!entry.memberId || entry.credentialVersion === undefined)) return 'ended'
   return project.status === 'suspended' ? 'suspended' : 'ok'
 }
 
@@ -82,11 +131,18 @@ export async function requireProject(ctx: RequestContext): Promise<ProjectSessio
       ownerMemberId: true,
       ownershipState: true,
       ownerCredentialVersion: true,
+      mode: true,
     },
   })
   const state = entryState(entry, project)
   if (state === 'ended' || !project) throw sessionEnded(ctx.request, wallet, entry.projectId)
   if (state === 'suspended') throw new ApiError('PROJECT_SUSPENDED')
+
+  let member: ProjectSession['member'] = null
+  if (project.mode === 'managed') {
+    member = await verifyManagedEntry(ctx.db, project.id, entry)
+    if (!member) throw sessionEnded(ctx.request, wallet, entry.projectId)
+  }
 
   return {
     projectId: project.id,
@@ -96,6 +152,9 @@ export async function requireProject(ctx: RequestContext): Promise<ProjectSessio
     ownerMemberId: project.ownerMemberId,
     ownershipState: project.ownershipState,
     ownerCredentialVersion: project.ownerCredentialVersion,
+    mode: project.mode,
+    member,
+    role: member ? (member.id === project.ownerMemberId ? 'owner' : 'participant') : 'collaborator',
   }
 }
 
@@ -111,6 +170,14 @@ export function withProject(
  * authentication: it only has to be an active member of the session's project.
  */
 export async function requireActor(ctx: RequestContext, session: ProjectSession): Promise<Actor> {
+  // Managed: who is acting was verified from the personal access code, so no header can say otherwise. A header that
+  // names someone else is not ignored, it is refused: it can only mean an attempt to act as another person.
+  if (session.member) {
+    const named = ctx.request.headers.get(MEMBER_HEADER)
+    if (named && named.toLowerCase() !== session.member.id) throw new ApiError('MEMBER_MISMATCH')
+    return { type: 'member', memberId: session.member.id, name: session.member.name }
+  }
+
   const parsed = uuidSchema.safeParse(ctx.request.headers.get(MEMBER_HEADER))
   if (!parsed.success) throw new ApiError('MEMBER_REQUIRED')
 
@@ -127,11 +194,14 @@ export async function requireActor(ctx: RequestContext, session: ProjectSession)
 }
 
 /** The access a project member's session grants: their project, and (for writes) the member they selected. */
-export function memberAccess(ctx: RequestContext, session: ProjectSession): Access {
+export function memberAccess(ctx: RequestContext, session: ProjectSession, proof?: ProofClaims): Access {
   let resolved: Promise<Actor> | undefined
   return {
     projectId: session.projectId,
     viewer: 'member',
+    mode: session.mode,
+    role: session.role,
     actor: () => (resolved ??= requireActor(ctx, session)),
+    ...(proof ? { proof } : {}),
   }
 }

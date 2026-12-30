@@ -7,7 +7,8 @@ import type {
 import { OWNER_PROOF_HEADER } from '../ownership/proof.js'
 import type { ApiResult, Collabo, TestClient } from './client.js'
 
-export type OwnerAction = 'transfer.start' | 'transfer.cancel' | 'settings.update' | 'pin.change'
+export type { OwnerAction } from '../../shared/constants.js'
+import type { OwnerAction } from '../../shared/constants.js'
 
 /** Presents the owner secret and returns the whole response (so tests can look at failures too). */
 export function verifyOwner(client: TestClient, action: OwnerAction, secret: string) {

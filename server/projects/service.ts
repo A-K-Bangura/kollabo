@@ -1,28 +1,39 @@
+import { randomBytes } from 'node:crypto'
 import { eq, sql } from 'drizzle-orm'
 import type { z } from 'zod'
-import type { CreateProjectResponse, ProjectDto } from '../../shared/types.js'
+import type { CreateProjectResponse, CredentialIssueDto, ProjectDto, ViewerDto } from '../../shared/types.js'
 import type { createProjectSchema } from '../../shared/schemas.js'
 import type { Database } from '../db/client.js'
-import { members, projectOwnerCredentials, projects } from '../db/schema.js'
+import { memberCredentials, members, projectOwnerCredentials, projects } from '../db/schema.js'
 import { ApiError, pgErrorCode, UNIQUE_VIOLATION } from '../errors.js'
+import { issueCredential } from '../managed/credentials.js'
 import { toMemberDto } from '../members/service.js'
 import { recordOwnership } from '../ownership/history.js'
 import { digestsMatch, generateAccessCode, hashAccessCode } from '../security/codes.js'
 import { hashSecret } from '../security/secret-hash.js'
 
-export function toProjectDto(project: {
-  id: string
-  name: string
-  createdAt: Date
-  ownerMemberId: string | null
-  ownershipState: ProjectDto['ownershipState']
-}): ProjectDto {
+/** What a Collaborative visitor is: nothing about them is verified, and they can do what Collaborative members always could. */
+export const COLLABORATOR: ViewerDto = { memberId: null, role: 'collaborator', canManage: true }
+
+export function toProjectDto(
+  project: {
+    id: string
+    name: string
+    createdAt: Date
+    ownerMemberId: string | null
+    ownershipState: ProjectDto['ownershipState']
+    mode: ProjectDto['mode']
+  },
+  viewer: ViewerDto,
+): ProjectDto {
   return {
     id: project.id,
     name: project.name,
     createdAt: project.createdAt.toISOString(),
     ownerMemberId: project.ownerMemberId,
     ownershipState: project.ownershipState,
+    mode: project.mode,
+    viewer,
   }
 }
 
@@ -41,6 +52,8 @@ const CODE_ATTEMPTS = 3
 
 export interface CreatedProject extends CreateProjectResponse {
   sessionVersion: number
+  /** Managed: the creator's credential epoch, for the session cookie. */
+  creatorCredentialVersion: number | null
 }
 
 export async function createProject(
@@ -52,12 +65,15 @@ export async function createProject(
   const credentialHash = await hashSecret(input.ownerSecret)
 
   for (let attempt = 0; attempt < CODE_ATTEMPTS; attempt += 1) {
-    const accessCode = generateAccessCode()
+    // A Managed Collabo has no shared code. The column cannot be empty, so it gets a random value that is thrown
+    // away at once: nobody ever sees it, and findProjectByCode refuses Managed projects anyway.
+    const managed = input.mode === 'managed'
+    const accessCode = managed ? randomBytes(18).toString('base64url') : generateAccessCode()
     try {
       return await db.transaction(async (tx) => {
         const [project] = await tx
           .insert(projects)
-          .values({ name: input.name, accessCodeHash: hashAccessCode(accessCode) })
+          .values({ name: input.name, accessCodeHash: hashAccessCode(accessCode), mode: input.mode })
           .returning()
         if (!project) throw new Error('Project insert returned no row')
 
@@ -97,12 +113,37 @@ export async function createProject(
           actor: { type: 'member', memberId: creator.id, name: creator.name },
         })
 
+        // Managed: everyone listed gets their own personal access code, creator first, shown once to the creator.
+        const credentials: CredentialIssueDto[] = []
+        if (managed) {
+          for (const member of ordered) {
+            const code = await issueCredential(tx, {
+              projectId: project.id,
+              memberId: member.id,
+              actor: { type: 'member', memberId: creator.id, name: creator.name },
+              kind: 'credential_issued',
+            })
+            credentials.push({ memberId: member.id, name: member.name, code })
+          }
+        }
+        const creatorCredentialVersion = managed
+          ? ((
+              await tx
+                .select({ version: memberCredentials.version })
+                .from(memberCredentials)
+                .where(eq(memberCredentials.memberId, creator.id))
+            )[0]?.version ?? null)
+          : null
+
+        const viewer: ViewerDto = managed ? { memberId: creator.id, role: 'owner', canManage: true } : COLLABORATOR
         return {
-          project: toProjectDto({ ...project, ownerMemberId: creator.id, ownershipState: 'established' }),
+          project: toProjectDto({ ...project, ownerMemberId: creator.id, ownershipState: 'established' }, viewer),
           members: ordered.map((member) => toMemberDto(member, creator.id)),
           creatorMemberId: creator.id,
-          accessCode,
+          accessCode: managed ? null : accessCode,
+          ...(managed ? { credentials } : {}),
           sessionVersion: project.sessionVersion,
+          creatorCredentialVersion,
         }
       })
     } catch (error) {
@@ -118,7 +159,8 @@ export async function createProject(
 export async function findProjectByCode(db: Database, code: string) {
   const hash = hashAccessCode(code)
   const project = await db.query.projects.findFirst({ where: eq(projects.accessCodeHash, hash) })
-  return project && digestsMatch(project.accessCodeHash, hash) ? project : null
+  // A Managed Collabo has no shared code to enter: its people sign in with their own.
+  return project && project.mode === 'collaborative' && digestsMatch(project.accessCodeHash, hash) ? project : null
 }
 
 /**
