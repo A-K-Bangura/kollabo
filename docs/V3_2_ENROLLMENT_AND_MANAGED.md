@@ -154,7 +154,7 @@ New error codes: `ENROLLMENT_UNAVAILABLE|CLOSED|FULL|ATTEMPT_MISMATCH|CONFLICT`,
 
 ---
 
-## 6. Decisions I made that you should confirm
+## 6. Decisions (all eight confirmed by the owner, 30 December 2026)
 
 1. **Counting rule: 31 = the organiser + 30 people.** Set the limit to 31 for the first programme.
 2. **Adding people by hand needs the owner and their PIN** in any Collabo that is Managed or has set up sign-up
