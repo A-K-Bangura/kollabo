@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/Button'
 import { ConfirmDialog, PromptDialog } from '@/components/ui/Dialog'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/feedback'
 import { TextAreaField } from '@/components/ui/fields'
+import { useCanManage } from '@/features/session/context'
 import { useProjectScope } from '@/features/scope/useScope'
 import { useMemberLookup } from '@/features/team/hooks'
 import { ApiClientError } from '@/lib/api'
@@ -70,9 +71,11 @@ function TaskView({ task, onClose }: { task: TaskDto; onClose: () => void }) {
   const [intent, setIntent] = useState<ProgressIntent | null>(null)
 
   const isAdmin = scope.viewer === 'admin'
+  const canManage = useCanManage()
   const access = progressAccess(task, scope.me?.id ?? null)
   const groupCompleted = task.assignmentMode === 'any' && task.status === 'completed'
-  const canReopen = groupCompleted && (isAdmin || access.kind !== 'not-assigned')
+  // Reopening a finished task is the organiser's call in a Managed Collabo (the server enforces it too).
+  const canReopen = canManage && groupCompleted && (isAdmin || access.kind !== 'not-assigned')
 
   if (editing) {
     return (
@@ -252,16 +255,18 @@ function TaskView({ task, onClose }: { task: TaskDto; onClose: () => void }) {
 
       <ActivityList taskId={task.id} />
 
-      <div className="flex gap-2 border-t border-line pt-5">
-        <Button variant="secondary" className="flex-1" onClick={() => setEditing(true)}>
-          <Pencil className="size-4" aria-hidden />
-          Edit
-        </Button>
-        <Button variant="ghost" className="text-danger hover:text-danger" onClick={() => setConfirmingDelete(true)}>
-          <Trash2 className="size-4" aria-hidden />
-          Delete
-        </Button>
-      </div>
+      {canManage && (
+        <div className="flex gap-2 border-t border-line pt-5">
+          <Button variant="secondary" className="flex-1" onClick={() => setEditing(true)}>
+            <Pencil className="size-4" aria-hidden />
+            Edit
+          </Button>
+          <Button variant="ghost" className="text-danger hover:text-danger" onClick={() => setConfirmingDelete(true)}>
+            <Trash2 className="size-4" aria-hidden />
+            Delete
+          </Button>
+        </div>
+      )}
 
       <ProgressDialog task={task} intent={intent} onClose={() => setIntent(null)} />
 

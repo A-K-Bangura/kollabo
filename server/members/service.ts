@@ -1,9 +1,12 @@
 import { and, asc, count, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
-import type { MemberDto } from '../../shared/types.js'
+import type { CredentialIssueDto, MemberDto } from '../../shared/types.js'
 import type { Scope } from '../actors.js'
 import type { Database } from '../db/client.js'
 import { members, projects, taskAssignees, tasks } from '../db/schema.js'
 import { ApiError } from '../errors.js'
+import { lockProject, orFull, requirePlace } from '../enrollment/capacity.js'
+import { issueCredential, membersWithAccess, revokeCredential, type EventActor } from '../managed/credentials.js'
+import { consumeProof, type ProofClaims } from '../ownership/proof.js'
 import { cancelQueued, dispatchIfQueued } from '../notifications/outbox.js'
 import { recordActivity } from '../tasks/activity.js'
 import { applyAssignmentChange } from '../tasks/assignment.js'
@@ -28,8 +31,15 @@ export async function ownerOf(db: Database, projectId: string): Promise<string |
   return project?.ownerMemberId ?? null
 }
 
-/** Every member, including removed ones, so old tasks and activity still resolve a name. */
-export async function listMembers(db: Database, projectId: string): Promise<MemberDto[]> {
+/**
+ * Every member, including removed ones, so old tasks and activity still resolve a name. `withAccess` (the organiser, or
+ * an administrator, in a Managed Collabo) adds whether each person currently has a working personal access code.
+ */
+export async function listMembers(
+  db: Database,
+  projectId: string,
+  options: { withAccess?: boolean } = {},
+): Promise<MemberDto[]> {
   const [rows, owner] = await Promise.all([
     db.query.members.findMany({
       where: eq(members.projectId, projectId),
@@ -37,25 +47,43 @@ export async function listMembers(db: Database, projectId: string): Promise<Memb
     }),
     ownerOf(db, projectId),
   ])
-  return rows.map((row) => toMemberDto(row, owner))
+  const withCode = options.withAccess ? await membersWithAccess(db, projectId) : null
+  return rows.map((row) => ({
+    ...toMemberDto(row, owner),
+    ...(withCode ? { hasAccessCode: withCode.has(row.id) } : {}),
+  }))
 }
 
 export interface AddMembersResult {
   members: MemberDto[]
   /** Names that were not added because someone with that name is already active. */
   skipped: string[]
+  /** Managed Collabos: each new (or returning) person's personal access code, shown once to whoever added them. */
+  credentials?: CredentialIssueDto[]
+}
+
+export interface AddMembersOptions {
+  /** A single name typed by hand: an existing active member is an error. A pasted list skips duplicates instead. */
+  strict: boolean
+  /** Managed Collabos: give each person added a personal access code, recorded as issued by this actor. */
+  issueCredentialsAs?: EventActor | undefined
+  /** An owner proof to use up in the same transaction as the change (see ownership/proof.ts). */
+  proof?: ProofClaims | undefined
 }
 
 /**
  * Adds people, or brings back previously removed ones with the same name. In strict
  * mode (a single name typed by hand) an existing active member is an error; in bulk
  * mode (a pasted list) duplicates are reported back and skipped.
+ *
+ * Places are counted under the Collabo's row lock, so a limit can never be exceeded by two people adding at the same
+ * moment; and the request is all or nothing: if there is not room for everyone asked for, nobody is added.
  */
 export async function addMembers(
   db: Database,
   projectId: string,
   names: readonly string[],
-  options: { strict: boolean },
+  options: AddMembersOptions,
 ): Promise<AddMembersResult> {
   const seen = new Set<string>()
   const wanted = names.filter((name) => {
@@ -65,27 +93,34 @@ export async function addMembers(
     return true
   })
 
-  return db.transaction(async (tx) => {
-    const existing = await tx
-      .select()
-      .from(members)
-      .where(
-        and(eq(members.projectId, projectId), inArray(sql`lower(${members.name})`, [...seen])),
-      )
-    const byKey = new Map(existing.map((row) => [row.name.toLowerCase(), row]))
+  return orFull(() =>
+    db.transaction(async (tx) => {
+      // The Collabo's lock first, the proof second. (Using up a proof takes a share lock on the Collabo's row; two
+      // requests doing that and THEN asking for the exclusive lock deadlock each other. Same order as ownership/.)
+      await lockProject(tx, projectId)
+      if (options.proof) await consumeProof(tx, options.proof)
+      const existing = await tx
+        .select()
+        .from(members)
+        .where(and(eq(members.projectId, projectId), inArray(sql`lower(${members.name})`, [...seen])))
+      const byKey = new Map(existing.map((row) => [row.name.toLowerCase(), row]))
 
-    const result: MemberDto[] = []
-    const skipped: string[] = []
-    const fresh: string[] = []
+      const skipped: string[] = []
+      const fresh: string[] = []
+      const returning: Array<typeof members.$inferSelect> = []
+      for (const name of wanted) {
+        const match = byKey.get(name.toLowerCase())
+        if (!match) fresh.push(name)
+        else if (match.isActive) {
+          if (options.strict) throw new ApiError('MEMBER_EXISTS')
+          skipped.push(name)
+        } else returning.push(match)
+      }
+      // Every person added or brought back takes a place.
+      await requirePlace(tx, projectId, fresh.length + returning.length)
 
-    for (const name of wanted) {
-      const match = byKey.get(name.toLowerCase())
-      if (!match) {
-        fresh.push(name)
-      } else if (match.isActive) {
-        if (options.strict) throw new ApiError('MEMBER_EXISTS')
-        skipped.push(name)
-      } else {
+      const result: MemberDto[] = []
+      for (const match of returning) {
         const [revived] = await tx
           .update(members)
           .set({ isActive: true, deactivatedAt: null, updatedAt: sql`now()` })
@@ -93,30 +128,43 @@ export async function addMembers(
           .returning()
         if (revived) result.push(toMemberDto(revived))
       }
-    }
 
-    if (fresh.length > 0) {
-      // now() is identical for every row of one statement, so stamp each member 1ms
-      // apart to keep the order the names were entered in.
-      const firstStamp = Date.now()
-      const inserted = await tx
-        .insert(members)
-        .values(fresh.map((name, index) => ({ projectId, name, createdAt: new Date(firstStamp + index) })))
-        .onConflictDoNothing()
-        .returning()
-      // Someone added the same name at the same moment: the unique index decided.
-      const insertedKeys = new Set(inserted.map((row) => row.name.toLowerCase()))
-      for (const name of fresh) {
-        if (!insertedKeys.has(name.toLowerCase())) {
-          if (options.strict) throw new ApiError('MEMBER_EXISTS')
-          skipped.push(name)
+      if (fresh.length > 0) {
+        // now() is identical for every row of one statement, so stamp each member 1ms
+        // apart to keep the order the names were entered in.
+        const firstStamp = Date.now()
+        const inserted = await tx
+          .insert(members)
+          .values(fresh.map((name, index) => ({ projectId, name, createdAt: new Date(firstStamp + index) })))
+          .onConflictDoNothing()
+          .returning()
+        // Someone added the same name at the same moment: the unique index decided.
+        const insertedKeys = new Set(inserted.map((row) => row.name.toLowerCase()))
+        for (const name of fresh) {
+          if (!insertedKeys.has(name.toLowerCase())) {
+            if (options.strict) throw new ApiError('MEMBER_EXISTS')
+            skipped.push(name)
+          }
+        }
+        result.push(...inserted.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).map((row) => toMemberDto(row)))
+      }
+
+      let credentials: CredentialIssueDto[] | undefined
+      if (options.issueCredentialsAs) {
+        credentials = []
+        for (const person of result) {
+          const code = await issueCredential(tx, {
+            projectId,
+            memberId: person.id,
+            actor: options.issueCredentialsAs,
+            kind: 'credential_issued',
+          })
+          credentials.push({ memberId: person.id, name: person.name, code })
         }
       }
-      result.push(...inserted.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).map((row) => toMemberDto(row)))
-    }
-
-    return { members: result, skipped }
-  })
+      return { members: result, skipped, ...(credentials ? { credentials } : {}) }
+    }),
+  )
 }
 
 /** Renames a member. History keeps the names people had when they acted. */
@@ -149,14 +197,39 @@ export async function reactivateMember(
   db: Database,
   projectId: string,
   memberId: string,
-): Promise<MemberDto> {
-  const [row] = await db
-    .update(members)
-    .set({ isActive: true, deactivatedAt: null, updatedAt: sql`now()` })
-    .where(and(eq(members.id, memberId), eq(members.projectId, projectId)))
-    .returning()
-  if (!row) throw new ApiError('MEMBER_NOT_FOUND')
-  return toMemberDto(row)
+  options: { issueCredentialAs?: EventActor | undefined; proof?: ProofClaims | undefined } = {},
+): Promise<{ member: MemberDto; credential?: CredentialIssueDto }> {
+  return orFull(() =>
+    db.transaction(async (tx) => {
+      await lockProject(tx, projectId)
+      if (options.proof) await consumeProof(tx, options.proof)
+      const current = await tx.query.members.findFirst({
+        where: and(eq(members.id, memberId), eq(members.projectId, projectId)),
+      })
+      if (!current) throw new ApiError('MEMBER_NOT_FOUND')
+      // Bringing someone back takes a place again (someone already here is unchanged and takes nothing).
+      if (!current.isActive) await requirePlace(tx, projectId, 1)
+
+      const [row] = await tx
+        .update(members)
+        .set({ isActive: true, deactivatedAt: null, updatedAt: sql`now()` })
+        .where(and(eq(members.id, memberId), eq(members.projectId, projectId)))
+        .returning()
+      if (!row) throw new ApiError('MEMBER_NOT_FOUND')
+      const member = toMemberDto(row)
+
+      if (options.issueCredentialAs && !current.isActive) {
+        const code = await issueCredential(tx, {
+          projectId,
+          memberId,
+          actor: options.issueCredentialAs,
+          kind: 'credential_issued',
+        })
+        return { member, credential: { memberId, name: member.name, code } }
+      }
+      return { member }
+    }),
+  )
 }
 
 export interface DeactivationResolution {
@@ -257,8 +330,9 @@ export async function deactivateMember(
       .update(members)
       .set({ isActive: false, deactivatedAt: sql`now()`, updatedAt: sql`now()` })
       .where(and(eq(members.id, memberId), eq(members.projectId, scope.projectId)))
-    // A person who has left is sent nothing further.
+    // A person who has left is sent nothing further, and a personal access code they had stops working at once.
     await cancelQueued(tx, { projectId: scope.projectId, memberIds: [memberId] }, 'member_inactive')
+    await revokeCredential(tx, { projectId: scope.projectId, memberId, actor: scope.actor })
   })
   await dispatchIfQueued(db, scope.projectId)
 }

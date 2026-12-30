@@ -7,6 +7,7 @@ import type {
   EditNoteInput,
   ReopenTaskInput,
   SetAssigneeStatusInput,
+  EnrollmentUpdateInput,
   UpdateResourceInput,
   UpdateTaskInput,
 } from '@shared/schemas'
@@ -14,6 +15,10 @@ import type {
   ActivityDto,
   CollabosResponse,
   CreateProjectResponse,
+  CredentialIssueDto,
+  EnrollmentDto,
+  EnrollResponse,
+  PublicEnrollmentDto,
   MemberDto,
   NoteRevisionDto,
   NotificationSettingsDto,
@@ -143,6 +148,8 @@ export async function request<T>(
 export interface AddMembersResult {
   member: MemberDto | null
   members: MemberDto[]
+  /** Managed Collabos: each person's personal access code, shown once to whoever added them. */
+  credentials?: CredentialIssueDto[]
   /** Names that were not added because someone with that name is already in the Collabo. */
   skipped: string[]
 }
@@ -164,9 +171,11 @@ export function createProjectApi(base: string, actorId?: string) {
     listMembers: () =>
       request<{ members: MemberDto[] }>('GET', `${base}/members`).then((r) => r.members),
 
-    addMembers: (names: string[]) =>
+    /** `proof` is the owner's single-use proof, needed in a Managed Collabo or one with sign-up controls. */
+    addMembers: (names: string[], proof?: string) =>
       request<AddMembersResult>('POST', `${base}/members`, {
         body: names.length === 1 ? { name: names[0] } : { names },
+        ...(proof ? { headers: { [OWNER_PROOF_HEADER]: proof } } : {}),
         ...act,
       }),
 
@@ -178,11 +187,20 @@ export function createProjectApi(base: string, actorId?: string) {
     deactivateMember: (id: string, input: DeactivateInput) =>
       request<void>('POST', `${base}/members/${id}/deactivate`, { body: input, ...act }),
 
-    reactivateMember: (id: string) =>
-      request<{ member: MemberDto }>('POST', `${base}/members/${id}/reactivate`, {
+    reactivateMember: (id: string, proof?: string) =>
+      request<{ member: MemberDto; credential?: CredentialIssueDto }>('POST', `${base}/members/${id}/reactivate`, {
         body: {},
+        ...(proof ? { headers: { [OWNER_PROOF_HEADER]: proof } } : {}),
         ...act,
-      }).then((r) => r.member),
+      }),
+
+    /** Managed only: a new personal access code. The organiser sends a proof; an administrator sends a reason. */
+    resetCredential: (id: string, input: { proof?: string; reason?: string }) =>
+      request<{ credential: CredentialIssueDto }>('POST', `${base}/members/${id}/credential/reset`, {
+        body: input.reason ? { reason: input.reason } : {},
+        ...(input.proof ? { headers: { [OWNER_PROOF_HEADER]: input.proof } } : {}),
+        ...act,
+      }).then((r) => r.credential),
 
     listResources: () =>
       request<{ resources: ResourceDto[] }>('GET', `${base}/resources`).then((r) => r.resources),
@@ -282,6 +300,32 @@ export const api = {
     request<{ accessCode: string }>('POST', '/api/project/regenerate-code').then(
       (result) => result.accessCode,
     ),
+}
+
+/**
+ * Public enrollment, as a stranger holding the link. No session is needed: the response to `join` is what signs the
+ * browser in. `attemptId` and `attemptSecret` name ONE sign-up so a retry of an interrupted request cannot create a
+ * second member (and, in a Managed Collabo, brings the same personal code back within a few minutes).
+ */
+export const enrollApi = {
+  info: (token: string) => request<PublicEnrollmentDto>('GET', `/api/enroll/${token}`),
+  join: (token: string, input: { attemptId: string; attemptSecret: string; displayName: string; acceptGuidelines?: boolean }) =>
+    request<EnrollResponse>('POST', `/api/enroll/${token}`, { body: input }),
+  /** "I saved my code": erases the short-lived sealed copy. */
+  confirm: (token: string, input: { attemptId: string; attemptSecret: string }) =>
+    request<void>('POST', `/api/enroll/${token}/confirm`, { body: input }),
+}
+
+/** The owner's view of sign-up. Reading needs the owner's name; changing needs a fresh owner proof. */
+export const enrollmentApi = {
+  get: (actorId: string) =>
+    request<{ enrollment: EnrollmentDto }>('GET', '/api/project/enrollment', { actorId }).then((r) => r.enrollment),
+  update: (actorId: string, proof: string, input: EnrollmentUpdateInput) =>
+    request<{ enrollment: EnrollmentDto }>('PUT', '/api/project/enrollment', {
+      body: input,
+      actorId,
+      headers: { [OWNER_PROOF_HEADER]: proof },
+    }).then((r) => r.enrollment),
 }
 
 /** Owner-only actions. Each sensitive one needs a proof from `verify`, for that one action, used once. */

@@ -8,6 +8,8 @@ import {
   getNotificationSettingsHandler,
   patchNotificationSettingsHandler,
 } from './notifications/handlers.js'
+import { enrollmentRoutes } from './enrollment/routes.js'
+import { enforceRoutePolicy } from './managed/policy.js'
 import { ownerRoutes } from './ownership/routes.js'
 import { projectRoutes } from './project-routes.js'
 import { sessionRoutes } from './projects/routes.js'
@@ -17,8 +19,9 @@ import type { Method, Route } from './router-types.js'
  * The project-member API: session routes plus everything inside a project, bound to the
  * project and member of the caller's session.
  */
-const MEMBER_ROUTES: Route[] = [
+export const MEMBER_ROUTES: Route[] = [
   ...sessionRoutes,
+  ...enrollmentRoutes,
   ...ownerRoutes,
   ...contactRoutes,
   ...internalRoutes,
@@ -28,7 +31,11 @@ const MEMBER_ROUTES: Route[] = [
     (route): Route => ({
       method: route.method,
       path: `/api${route.path}`,
-      handler: withProject((ctx, session) => route.handler(ctx, memberAccess(ctx, session))),
+      // The route's policy (read / self / manage) and any owner proof it needs are settled here, before the handler
+      // runs, so no handler has to remember to ask.
+      handler: withProject(async (ctx, session) =>
+        route.handler(ctx, memberAccess(ctx, session, await enforceRoutePolicy(ctx, session, route))),
+      ),
     }),
   ),
 ]

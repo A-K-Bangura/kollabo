@@ -8,6 +8,7 @@ import { ConfirmDialog } from '@/components/ui/Dialog'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/feedback'
 import { ReasonPrompt } from '@/features/admin/ReasonPrompt'
 import { useIsAdminViewer } from '@/features/scope/useScope'
+import { useCanManage } from '@/features/session/context'
 import { formatRefreshed, relativeTime } from '@/lib/dates'
 import { useNow } from '@/lib/useNow'
 import { ResourceFormDialog } from './ResourceFormDialog'
@@ -86,8 +87,11 @@ function ResourceCard({
  * A Collabo's shared links. Used twice, like the task and team screens: by project members, and by
  * administrators looking at any Collabo (an administrator removing something is asked why).
  */
-export function ResourcesView({ readOnly = false }: { readOnly?: boolean }) {
+export function ResourcesView({ readOnly: forcedReadOnly = false }: { readOnly?: boolean }) {
   const admin = useIsAdminViewer()
+  // In a Managed Collabo only the organiser keeps the list; everyone else just reads and opens it.
+  const canManage = useCanManage()
+  const readOnly = forcedReadOnly || !canManage
   const query = useResourcesQuery()
   const remove = useDeleteResource()
   const now = useNow()

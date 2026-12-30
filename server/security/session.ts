@@ -21,6 +21,19 @@ export interface WalletEntry {
   version: number
   /** Milliseconds since epoch. Fixed when the code was entered: switching never extends it. */
   expiresAt: number
+  /**
+   * Managed Collabos only: the ONE member this entry is signed in as, and the epoch of their personal access code it
+   * was issued under. Both are written by the server after it checked a code, inside a signed cookie, so a browser
+   * cannot choose a different person. A reset or removal bumps the epoch, which ends the entry.
+   */
+  memberId?: string
+  credentialVersion?: number
+}
+
+/** The member scope of a Managed entry. */
+export interface MemberScope {
+  memberId: string
+  credentialVersion: number
 }
 
 export interface Wallet {
@@ -35,8 +48,15 @@ export const MAX_COLLABOS = LIMITS.collabosPerBrowser
 const walletSchema = z.object({
   /** active project */
   a: z.uuid().nullable(),
-  /** [project id, session version, expiry in seconds] */
-  w: z.array(z.tuple([z.uuid(), z.number().int().min(1), z.number().int()])).max(MAX_COLLABOS),
+  /** [project id, session version, expiry in seconds] and, for a Managed entry, [..., member id, credential version] */
+  w: z
+    .array(
+      z.union([
+        z.tuple([z.uuid(), z.number().int().min(1), z.number().int()]),
+        z.tuple([z.uuid(), z.number().int().min(1), z.number().int(), z.uuid(), z.number().int().min(1)]),
+      ]),
+    )
+    .max(MAX_COLLABOS),
 })
 
 /** The format used before one browser could hold several Collabos: still honoured, so nobody is signed out by the upgrade. */
@@ -59,7 +79,11 @@ export function signWallet(wallet: Wallet): string {
   const payload = Buffer.from(
     JSON.stringify({
       a: wallet.active,
-      w: wallet.entries.map((entry) => [entry.projectId, entry.version, Math.floor(entry.expiresAt / 1000)]),
+      w: wallet.entries.map((entry) =>
+        entry.memberId !== undefined && entry.credentialVersion !== undefined
+          ? [entry.projectId, entry.version, Math.floor(entry.expiresAt / 1000), entry.memberId, entry.credentialVersion]
+          : [entry.projectId, entry.version, Math.floor(entry.expiresAt / 1000)],
+      ),
     }),
   ).toString('base64url')
   return `${payload}.${sign(payload).toString('base64url')}`
@@ -87,11 +111,11 @@ export function verifyWallet(token: string): Wallet | null {
 
   const current = walletSchema.safeParse(json)
   if (current.success) {
-    const entries = current.data.w.map(([projectId, version, seconds]) => ({
-      projectId,
-      version,
-      expiresAt: seconds * 1000,
-    }))
+    const entries = current.data.w.map((tuple): WalletEntry => {
+      const [projectId, version, seconds] = tuple
+      const base = { projectId, version, expiresAt: seconds * 1000 }
+      return tuple.length === 5 ? { ...base, memberId: tuple[3], credentialVersion: tuple[4] } : base
+    })
     const active = entries.some((entry) => entry.projectId === current.data.a) ? current.data.a : null
     return { active, entries }
   }
@@ -115,8 +139,19 @@ export function withoutExpired(wallet: Wallet, nowMs = Date.now()): Wallet {
  * already there, with a new 30 days, make it the one in use, and put it first. A browser
  * holds a bounded number; beyond that the least recently used is forgotten.
  */
-export function withCollabo(wallet: Wallet, projectId: string, version: number, nowMs = Date.now()): Wallet {
-  const entry: WalletEntry = { projectId, version, expiresAt: nowMs + SESSION_TTL_SECONDS * 1000 }
+export function withCollabo(
+  wallet: Wallet,
+  projectId: string,
+  version: number,
+  nowMs = Date.now(),
+  scope?: MemberScope,
+): Wallet {
+  const entry: WalletEntry = {
+    projectId,
+    version,
+    expiresAt: nowMs + SESSION_TTL_SECONDS * 1000,
+    ...(scope ? { memberId: scope.memberId, credentialVersion: scope.credentialVersion } : {}),
+  }
   const rest = wallet.entries.filter((existing) => existing.projectId !== projectId)
   return { active: projectId, entries: [entry, ...rest].slice(0, MAX_COLLABOS) }
 }

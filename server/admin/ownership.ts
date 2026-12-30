@@ -17,6 +17,7 @@ import {
   projects,
 } from '../db/schema.js'
 import { ApiError } from '../errors.js'
+import { memberHasAccess } from '../managed/credentials.js'
 import { removeCredential } from '../ownership/credentials.js'
 import { recordOwnership } from '../ownership/history.js'
 import { cancelPendingTransfer, getOwnership, lockActiveMember, lockProject } from '../ownership/service.js'
@@ -172,6 +173,10 @@ export async function adminAssignOwner(
   const project = await lockEditableProject(db, input.projectId)
   const member = await lockActiveMember(db, input.projectId, input.memberId)
   if (!member) throw new ApiError('MEMBER_NOT_FOUND')
+  // A Managed owner signs in with a personal access code, so the new owner must have one (issue it first).
+  if (project.mode === 'managed' && !(await memberHasAccess(db, input.projectId, member.id))) {
+    throw new ApiError('CREDENTIAL_REQUIRED')
+  }
 
   const before = { ownerName: await nameOf(db, project.ownerMemberId), state: project.ownershipState }
   const actor = { type: 'admin' as const, adminId: admin.adminId, name: admin.name }

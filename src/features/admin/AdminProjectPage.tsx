@@ -18,12 +18,13 @@ import { ApiClientError } from '@/lib/api'
 import { adminApi } from '@/lib/adminApi'
 import { cn } from '@/lib/cn'
 import { relativeTime } from '@/lib/dates'
+import { AdminEnrollmentPanel } from './AdminEnrollmentPanel'
 import { AdminMessagingPanel } from './AdminMessagingPanel'
 import { AdminOwnershipPanel } from './AdminOwnershipPanel'
 import { AuditEntries } from './AuditEntries'
 import { adminKeys } from './hooks'
 import { ProjectActions } from './ProjectActions'
-import { AdminRefresh, ProjectStatusPill, SectionHeading, Stat } from './ui'
+import { AdminRefresh, ModePill, ProjectStatusPill, SectionHeading, Stat } from './ui'
 
 const TABS = [
   { value: 'overview', label: 'Overview' },
@@ -129,6 +130,7 @@ function ProjectView({ project, tab }: { project: AdminProjectSummaryDto; tab: T
             <Facts project={project} />
           </section>
           <AdminOwnershipPanel projectId={project.id} deleted={project.status === 'deleted'} />
+          <AdminEnrollmentPanel projectId={project.id} deleted={project.status === 'deleted'} />
           <AdminMessagingPanel projectId={project.id} deleted={project.status === 'deleted'} />
           <ProjectActions project={project} />
         </div>
@@ -251,6 +253,7 @@ export function AdminProjectPage() {
             {data.name}
           </h1>
           <ProjectStatusPill status={data.status} />
+          <ModePill mode={data.mode} />
         </div>
         <AdminRefresh updatedAt={project.dataUpdatedAt} onRefresh={refresh} refreshing={refreshing} label="Refresh summary" />
       </header>

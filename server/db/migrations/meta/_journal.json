@@ -71,6 +71,20 @@
       "when": 1798533822799,
       "tag": "0009_v31_resources",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798635863898,
+      "tag": "0010_v32_enrollment_managed",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798635877606,
+      "tag": "0011_v32_guards",
+      "breakpoints": true
     }
   ]
 }

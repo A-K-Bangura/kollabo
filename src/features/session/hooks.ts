@@ -82,10 +82,15 @@ export function useCreateProject() {
     onSuccess: ({ project, members, creatorMemberId, accessCode }) => {
       queryClient.clear()
       queryClient.setQueryData(queryKeys.project, project)
-      queryClient.setQueryData(projectKeysFor(memberPrefix(project.id)).members, members)
+      // A Managed Collabo gave everyone listed a personal code just now; show that to the organiser straight away.
+      queryClient.setQueryData(
+        projectKeysFor(memberPrefix(project.id)).members,
+        project.mode === 'managed' ? members.map((member) => ({ ...member, hasAccessCode: true })) : members,
+      )
       selectMember(project.id, creatorMemberId)
       // The one moment the plain code exists. It is held in memory only, for this Collabo only.
-      revealCode(project.id, accessCode)
+      // (A Managed Collabo has no shared code: its people each get their own, shown on the next screen.)
+      if (accessCode !== null) revealCode(project.id, accessCode)
     },
   })
 }

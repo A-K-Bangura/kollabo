@@ -81,3 +81,29 @@ describe('the V3.1 additions to the health check', () => {
     }
   })
 })
+
+describe('the V3.2 additions to the health check', () => {
+  it('is clean when healthy, flags an owner who cannot sign in, and names a missing migration', async () => {
+    const own = await createTestDatabase()
+    try {
+      const team = await createCollabo({ mode: 'managed', memberNames: ['Mariama'] })
+      const healthy = await verifyV3(own.db)
+      expect(find(healthy, 'V3.2 migration')).toMatchObject({ count: 0 })
+      expect(find(healthy, 'Managed Collabos whose owner has no working')).toMatchObject({ count: 0 })
+      expect(find(healthy, 'Rows: Managed Collabos')?.count).toBeGreaterThanOrEqual(1)
+      expect(hasFailures(healthy)).toBe(false)
+
+      await own.db.execute(sql`update member_credentials set revoked_at = now() where member_id = ${team.creator.id}`)
+      const locked = await verifyV3(own.db)
+      expect(find(locked, 'Managed Collabos whose owner has no working')).toMatchObject({ count: 1, severity: 'failure' })
+      expect(hasFailures(locked)).toBe(true)
+
+      await own.db.execute(sql`drop table project_access_events, enrollment_attempts, member_credentials, project_enrollment cascade`)
+      const behind = await verifyV3(own.db)
+      expect(find(behind, 'V3.2 migration')).toMatchObject({ count: 1, severity: 'failure' })
+      expect(find(behind, 'Rows: Managed Collabos')).toBeUndefined()
+    } finally {
+      await own.close()
+    }
+  })
+})

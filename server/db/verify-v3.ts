@@ -153,12 +153,66 @@ export async function verifyV3(db: Database): Promise<VerifyCheck[]> {
     )
   }
 
+  // V3.2 (migrations 0010, 0011): public enrollment and Managed Collabos.
+  const hasEnrollment = (await rows<{ present: boolean }>(db, sql`select to_regclass('public.project_enrollment') is not null as present`))[0]?.present === true
+  add(
+    'V3.2 migration not applied (no project_enrollment table)',
+    hasEnrollment ? 0 : 1,
+    'failure',
+    'Public enrollment and Managed Collabos need migrations 0010 and 0011. Run `npm run db:migrate` against this database, then run this check again.',
+  )
+  if (hasEnrollment) {
+    add(
+      'Collabos holding more active members than their limit',
+      await count(
+        db,
+        sql`select count(*)::int as n from project_enrollment e where e.membership_limit is not null
+            and (select count(*) from members m where m.project_id = e.project_id and m.is_active) > e.membership_limit`,
+      ),
+      'failure',
+      'The limit is enforced twice (the application and a database trigger), so this means the trigger was dropped. Restore it from migration 0011.',
+    )
+    add(
+      'Managed Collabos whose owner has no working personal access code',
+      await count(
+        db,
+        sql`select count(*)::int as n from projects p where p.mode = 'managed' and p.owner_member_id is not null
+            and not exists (select 1 from member_credentials c where c.member_id = p.owner_member_id and c.revoked_at is null)`,
+      ),
+      'failure',
+      'Nobody can sign in as this Collabo’s owner. An administrator can issue a new code from the Collabo’s Members tab.',
+    )
+    add(
+      'Active members of Managed Collabos with no working personal access code',
+      await count(
+        db,
+        sql`select count(*)::int as n from members m join projects p on p.id = m.project_id
+            where p.mode = 'managed' and m.is_active
+            and not exists (select 1 from member_credentials c where c.member_id = m.id and c.revoked_at is null)`,
+      ),
+      'warning',
+      'These people cannot sign in. The organiser can issue them a code (Members → Reset access code).',
+    )
+    add(
+      'Sealed sign-up codes kept past their few minutes',
+      await count(db, sql`select count(*)::int as n from enrollment_attempts where sealed_credential is not null and sealed_expires_at < now() - interval '1 day'`),
+      'warning',
+      'The daily job erases them. If this is non-zero the daily job has not been running.',
+    )
+  }
+
   for (const [label, query] of [
     ['Collabos', 'projects'],
     ['Verified WhatsApp numbers', 'member_whatsapp_contacts'],
     ['Messages in the outbox', 'notification_jobs'],
     ['Ownership history entries', 'ownership_history'],
     ...(hasResources ? ([['Resource links (V3.1)', 'project_resources']] as const) : []),
+    ...(hasEnrollment
+      ? ([
+          ['Managed Collabos (V3.2)', "projects where mode = 'managed'"],
+          ['Personal access codes in use (V3.2)', 'member_credentials where revoked_at is null'],
+        ] as const)
+      : []),
   ] as const) {
     checks.push({
       name: `Rows: ${label}`,

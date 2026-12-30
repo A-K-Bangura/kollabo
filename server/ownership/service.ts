@@ -26,6 +26,7 @@ export interface LockedProject {
   ownershipState: OwnershipState
   ownerCredentialVersion: number
   status: 'active' | 'suspended' | 'deleted'
+  mode: 'collaborative' | 'managed'
 }
 
 /**
@@ -41,6 +42,7 @@ export async function lockProject(db: Database, projectId: string): Promise<Lock
       ownershipState: projects.ownershipState,
       ownerCredentialVersion: projects.ownerCredentialVersion,
       status: projects.status,
+      mode: projects.mode,
     })
     .from(projects)
     .where(eq(projects.id, projectId))

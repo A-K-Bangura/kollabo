@@ -13,6 +13,16 @@ const PILL: Record<ProjectStatus, { label: string; className: string }> = {
   deleted: { label: 'Deleted', className: 'bg-danger-soft text-danger' },
 }
 
+/** How a Collabo is run. Collaborative is the ordinary case and says nothing; Managed is worth a label. */
+export function ModePill({ mode }: { mode: 'collaborative' | 'managed' }) {
+  if (mode === 'collaborative') return null
+  return (
+    <span className="inline-flex items-center rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-semibold text-accent">
+      Managed
+    </span>
+  )
+}
+
 export function ProjectStatusPill({ status }: { status: ProjectStatus }) {
   const { label, className } = PILL[status]
   return (

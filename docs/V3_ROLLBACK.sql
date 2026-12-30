@@ -1,4 +1,6 @@
--- Collabo V3 rollback: removes everything migrations 0004-0009 added, leaving the V2 schema.
+-- Collabo V3 rollback: removes everything migrations 0004-0011 added, leaving the V2 schema.
+-- (0010-0011 are V3.2's enrollment and Managed Collabos, and 0009 is V3.1's resources: rolling back past V3 takes them
+-- with it. To undo only the newer releases and keep V3, use docs/V3_2_ROLLBACK.sql and docs/V3_1_ROLLBACK.sql.)
 -- (0009 is V3.1's project resources: rolling back past V3 takes it with it. To undo ONLY V3.1 and keep V3,
 -- use docs/V3_1_ROLLBACK.sql instead.)
 --
@@ -15,9 +17,22 @@
 --
 -- Run as ONE transaction against the database you want to revert:
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/V3_ROLLBACK.sql
--- Afterwards `npm run db:migrate` (with V3 code) re-applies 0004-0009 from scratch.
+-- Afterwards `npm run db:migrate` (with V3 code) re-applies 0004-0011 from scratch.
 
 BEGIN;
+
+-- V3.2: public enrollment and Managed Collabos (0010, 0011)
+DROP TRIGGER IF EXISTS members_membership_limit ON members;
+DROP FUNCTION IF EXISTS collabo_enforce_membership_limit();
+DROP TRIGGER IF EXISTS projects_mode_is_fixed ON projects;
+DROP FUNCTION IF EXISTS collabo_project_mode_is_fixed();
+DROP TABLE IF EXISTS project_access_events;
+DROP TABLE IF EXISTS enrollment_attempts;
+DROP TABLE IF EXISTS member_credentials;
+DROP TABLE IF EXISTS project_enrollment;
+ALTER TABLE projects DROP COLUMN IF EXISTS mode;
+DROP TYPE IF EXISTS enrollment_state;
+DROP TYPE IF EXISTS project_mode;
 
 -- Project resources (0009, V3.1)
 DROP TABLE IF EXISTS project_resources;
@@ -67,7 +82,7 @@ DROP TYPE IF EXISTS setup_grant_purpose;
 DROP TYPE IF EXISTS setup_grant_status;
 DROP TYPE IF EXISTS transfer_status;
 
--- Forget that 0004-0009 were applied (Drizzle picks pending migrations by their timestamp), so a later
+-- Forget that 0004-0011 were applied (Drizzle picks pending migrations by their timestamp), so a later
 -- `npm run db:migrate` runs them again. 1796145070255 is the timestamp of 0004_v3_ownership.
 DELETE FROM drizzle.__drizzle_migrations WHERE created_at >= 1796145070255;
 

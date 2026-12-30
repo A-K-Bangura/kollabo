@@ -24,6 +24,9 @@ const outerUpdatedAt = sql.raw('"projects"."updated_at"')
 const activeMembers = sql<number>`(select count(*)::int from members m where m.project_id = ${outerId} and m.is_active)`
 const taskCount = sql<number>`(select count(*)::int from tasks t where t.project_id = ${outerId})`
 const openTaskCount = sql<number>`(select count(*)::int from tasks t where t.project_id = ${outerId} and t.status <> 'completed')`
+const enrollmentState = sql<string | null>`(select e.state::text from project_enrollment e where e.project_id = ${outerId})`
+const enrollmentClosedReason = sql<string | null>`(select e.closed_reason from project_enrollment e where e.project_id = ${outerId})`
+const enrollmentLimit = sql<number | null>`(select e.membership_limit from project_enrollment e where e.project_id = ${outerId})`
 const lastActivity = sql<Date>`greatest(${outerUpdatedAt}, coalesce((select max(a.created_at) from task_activity a where a.project_id = ${outerId}), ${outerUpdatedAt}), coalesce((select max(t.updated_at) from tasks t where t.project_id = ${outerId}), ${outerUpdatedAt}))`
 
 const summaryColumns = {
@@ -39,6 +42,10 @@ const summaryColumns = {
   activeMembers,
   tasks: taskCount,
   openTasks: openTaskCount,
+  mode: projects.mode,
+  enrollmentState,
+  enrollmentClosedReason,
+  enrollmentLimit,
 }
 
 function toSummary(row: {
@@ -54,7 +61,23 @@ function toSummary(row: {
   activeMembers: number
   tasks: number
   openTasks: number
+  mode: AdminProjectSummaryDto['mode']
+  enrollmentState: string | null
+  enrollmentClosedReason: string | null
+  enrollmentLimit: number | null
 }): AdminProjectSummaryDto {
+  const status: NonNullable<AdminProjectSummaryDto['enrollment']>['status'] | null =
+    row.enrollmentState === null
+      ? null
+      : row.enrollmentState === 'disabled'
+        ? 'disabled'
+        : row.enrollmentState === 'closed'
+          ? row.enrollmentClosedReason === 'full'
+            ? 'full'
+            : 'closed'
+          : row.enrollmentLimit !== null && row.activeMembers >= row.enrollmentLimit
+            ? 'full'
+            : 'open'
   return {
     id: row.id,
     name: row.name,
@@ -68,6 +91,8 @@ function toSummary(row: {
     activeMembers: row.activeMembers,
     tasks: row.tasks,
     openTasks: row.openTasks,
+    mode: row.mode,
+    enrollment: status ? { status, limit: row.enrollmentLimit } : null,
   }
 }
 

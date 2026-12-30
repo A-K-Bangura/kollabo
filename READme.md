@@ -41,6 +41,15 @@ Nothing is sent until an operator configures a provider **and** sets `ZIPH_SEND_
 
 One additive migration (`0009`, a single new table). Nothing else changes, nothing is sent without the same switches as before, and **live sending now also needs `APP_BASE_URL`**. The deploy steps are in [`docs/V3_1_RESOURCES_AND_LINKS.md`](docs/V3_1_RESOURCES_AND_LINKS.md).
 
+## What V3.2 adds
+
+| Area | V3.2 |
+| --- | --- |
+| Public sign-up | The owner can turn on a **public link** (`/join/…`) with a **membership limit**. Strangers see only a name, description and places left, enter a display name (and agree to guidelines if the owner wrote any), and are in. The last place closes the link; reopening is the owner's explicit choice. Closing never signs anyone out. Works for either mode. Capacity is enforced under a row lock and again by a database trigger; a retried sign-up never makes a second member. |
+| Managed Collabos | Chosen **when a Collabo is created** (Collaborative stays the default and never changes). Every person has a **personal access code** (shown once, kept only as a hash). The server, not a picked name, decides who is acting; participants can read everything and change only their own progress and notes, the organiser manages. Reset, removal, logout and ownership transfer are covered. |
+
+No new environment variable. Two additive migrations (`0010`, `0011`). Everything is in [`docs/V3_2_ENROLLMENT_AND_MANAGED.md`](docs/V3_2_ENROLLMENT_AND_MANAGED.md), including what to confirm before the first public programme.
+
 ## How it fits together
 
 ```
@@ -156,6 +165,15 @@ Rolling back is covered in [`docs/V3_HANDOVER.md`](docs/V3_HANDOVER.md#rollback)
 
 To undo only this release: [`docs/V3_1_ROLLBACK.sql`](docs/V3_1_ROLLBACK.sql) (drops that one table; V3 stays as it is).
 
+### The V3.2 migrations
+
+| File | What it does |
+| --- | --- |
+| `0010_v32_enrollment_managed.sql` | Generated, additive: `projects.mode` (default `collaborative`, so every existing Collabo is unchanged) and the tables `project_enrollment`, `enrollment_attempts`, `member_credentials`, `project_access_events`. |
+| `0011_v32_guards.sql` | Triggers: a Collabo's mode never changes; a Collabo never holds more active members than its limit (simultaneous inserts take turns); the access log is append-only. |
+
+To undo only this release: [`docs/V3_2_ROLLBACK.sql`](docs/V3_2_ROLLBACK.sql). **It deletes every personal access code**, so read its warning first; V3.1 code runs fine on the V3.2 schema, so rolling the *application* back needs no database change.
+
 Drizzle applies every pending migration in **one transaction**, so a failure rolls the whole upgrade back and leaves the database exactly as it was.
 
 `tasks.assigned_to_member_id` (V1's single assignee) is **kept** and mirrored to the first active assignee, purely so that rolling the application back to V1 still shows sensible data. Drop it in a later release.
@@ -181,6 +199,7 @@ The order matters: **database first, then application**. V1 code keeps working a
 ### Rolling back
 
 - *Application only:* redeploy the previous Vercel deployment. The V2 schema is additive and V1 code keeps working against it (a test applies V1-shaped writes to the migrated schema). Caveats: V1 shows only the first assignee of a shared task and cannot see per-person progress, and V1's status edits do not update assignee rows, so run `npm run db:v2:verify` before upgrading again.
+- *Only V3.2 (sign-up and Managed):* run [`docs/V3_2_ROLLBACK.sql`](docs/V3_2_ROLLBACK.sql) (deletes every personal access code; any Managed Collabo becomes unreachable). Redeploying the previous version needs no database change.
 - *Only V3.1's Resources:* run [`docs/V3_1_ROLLBACK.sql`](docs/V3_1_ROLLBACK.sql) (deletes every saved link; V3 is untouched). V3 code runs unchanged on the V3.1 schema, so redeploying the previous version needs no database change at all.
 - *Everything:* restore from the Neon branch you made in step 1 (this discards changes made after it).
 
@@ -385,6 +404,16 @@ All responses are JSON. Errors always look like `{ "error": { "code": "TASK_CONF
 | `PUT` / `DELETE /api/tasks/:id/note`, `GET …/note/revisions` | Edit / clear / read the shared note and its history |
 | `GET /api/tasks/:id/activity` | History |
 
+**Public sign-up and Managed (V3.2)**
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/enroll/:token` · `POST /api/enroll/:token` · `POST …/confirm` | Public: what the link shows / join (idempotent per sign-up, returns the personal code once in a Managed Collabo) / "I saved my code" |
+| `GET` / `PUT /api/project/enrollment` | Owner: state, limit, link / open, close, switch off, replace the link, limit, public words (owner proof) |
+| `POST /api/session` | now also accepts a Managed member's personal access code |
+| `POST /api/members/:id/credential/reset` | Managed: a new personal code (owner proof; an administrator gives a reason) |
+| `GET` / `POST /api/admin/projects/:id/enrollment` | Administrators: look, and close / switch off / replace the link (reason) |
+
 **Resources (members)**
 
 | Route | Purpose |
@@ -439,6 +468,8 @@ The server tests call the real exported handlers with real `Request`s and a cook
 
 **V3.1** adds: the address validator (accepted and refused forms, including `javascript:`/`data:`/`file:`, credentials, whitespace and repaired hosts); the Resources API as a member and as an administrator (the whole add/edit/open/remove cycle, attribution that survives a member leaving, stale edits, no-op saves, isolation between Collabos, suspended and deleted Collabos, audit entries that never carry an address, and the database's own refusal of bad rows); the footer on **every** message category (assignment, someone added later, completion, day-before, overdue, verification code), exactly once and last; that the link is exactly the configured site with no secret anywhere; that **an already-attempted message is sent again byte for byte under its original key** even after the address changes, and a delivered one is not re-sent; that a missing, invalid or insecure address holds sending without affecting tasks, edits, completion or members; and a guard that nothing but the composer may build a message body.
 
+**V3.2** adds: owner-only, PIN-gated sign-up controls and the public page's contents; joining (guidelines, name rules, signing the browser in); **capacity** across sign-up, adding by hand, bringing people back and the database trigger, with **real-PostgreSQL race tests** (30 simultaneous sign-ups for 5 places, the last place, the same sign-up submitted ten times at once, sign-ups racing manual adds); retries, replays, stale and borrowed sign-ups; link rotation and tampering; Managed creation, personal-code sign-in (rate-limited, generic failures), identity taken from the session (a spoofed header, a forged or altered cookie), the participant/organiser permission boundary on **every project route** (`route-policy.test.ts` pins the whole table and the public routes), ALL/ANY with real actors, notes and WhatsApp settings, reset/removal/logout, ownership transfer, the Day 0 / late-joiner roster, notifications only to people who opted in, administrators, and the V3.2 rollback and health checks.
+
 The browser flows (multi-assignee creation, notes and a note conflict, ANY completion and reopen, mode-change confirmation, removal with hand-over, admin sign-in with real TOTP enrolment, override with reason, suspend/reactivate seen from a member's browser, code rotation, delete/recover, adding an administrator, phone and desktop layouts) were driven in Chromium against the running app and database during development; those scripts are not part of the repository.
 
 ## Deploy to Vercel
@@ -454,6 +485,8 @@ The browser flows (multi-assignee creation, notes and a note conflict, ANY compl
 - **`500 SERVER_ERROR` on every API call:** open the function logs. A configuration problem logs `Invalid server environment: …` naming the variables. A database problem logs only the error name and Postgres code.
 - **Every nested API call is a 404 (`/api/admin/me`, member removal, task history) while `/api/tasks` works:** the rewrite in `vercel.json` isn't being applied (or an old deployment is live). After deploying, `curl -i https://<your-site>/api/admin/me` should return JSON (`401 ADMIN_REQUIRED`, or `503` without `ADMIN_AUTH_SECRET`), never an HTML 404.
 - **`500` on `/api/session` right after deploying V3, with the log line `DATABASE SCHEMA IS BEHIND THIS DEPLOYMENT`:** the migrations were not run on that database. Run `npm run db:migrate` against it (V3 code needs the new columns for every project query), then `npm run db:v3:verify`.
+- **`500` on `/api/session` (or every project call) right after pulling new code locally or deploying:** the database has not been migrated to this version. Run `npm run db:migrate` against *that* database, then `npm run db:v3:verify`. The server log says `DATABASE SCHEMA IS BEHIND THIS DEPLOYMENT`.
+- **A personal access code "doesn't match":** codes are shown once and cannot be recovered. The organiser can issue a new one (Team → the key icon next to the person), or an administrator can from the project's Members tab.
 - **Messages stay `queued` with a `NETWORK_…` code (or `REQUEST_HEADER_INVALID`) in Admin → Messages:** the call to Ziph failed before any answer came back. Open **Admin → Messages → Test the connection**; it checks your key and address *without sending anything* and explains the result. The usual causes: `NETWORK_DNS` / `NETWORK_REDIRECT` (`ZIPH_BASE_URL` is wrong; leave it unset or use exactly `https://api.ziph.dev`), `REQUEST_HEADER_INVALID` (the API key has a curly quote or hidden character from pasting; re-enter it as plain text), `AUTH_REQUIRED` (the key is rejected), `PLAN_EXPIRED`, `CHANNEL_DISCONNECTED`. Setup problems (wrong address, an unsendable key) hold all sending until you fix them and press **Resume sending**. Messages waiting to retry are only picked up when something triggers a dispatch (a new change, the daily job, or **Send what's due now**), so after fixing the cause press that button.
 - **Messages wait, and Admin → Messages says `APP_BASE_URL` is not set (or unusable):** every message must end with the website's address. Set `APP_BASE_URL` in Vercel to your site (for example `https://collabo.example.com`, no path or query), **redeploy**, then press **Send what's due now**. Tasks, teams and resources are not affected while it is missing.
 - **Messages say "unusable settings" in Admin → Messages:** a WhatsApp variable is set but invalid (named there). Fix it in Vercel → Environment Variables and **redeploy** (changes only apply to new deployments).
@@ -475,6 +508,8 @@ The browser flows (multi-assignee creation, notes and a note conflict, ANY compl
 - Reminders are calendar-based and run once a day. They are not minute-precise, and a day the cron does not run is not made up for past three days (overdue) or at all (day-before).
 - Only the owner secret is slow-hashed; a forgotten one can only be reset by an administrator.
 - `notification_jobs.task_id` has no foreign key on purpose (delivery records must outlive a deleted task).
+- Public sign-up has **no CAPTCHA or approval step**: anyone holding the link can take a place until the limit. Capacity, rate limits, removing people and replacing or closing the link bound the damage; watch it the first hour you post a link publicly.
+- A personal access code proves possession of the code, not who someone is; sharing it lets someone act as that member. A Collabo's mode cannot be changed after it is created, and a Managed Collabo has no shared code.
 - Resources are links only: there is no check that a link still works or that the people you share it with can open it, no cap on how many a Collabo keeps, and anyone with the project code can edit or remove any of them (the same shared-code trust as tasks). Each resource shows who added and last changed it, and administrator actions are audited, but there is no history of earlier versions or of removed links.
 - Messages keep their existing wording and simply gain the website footer. Existing messages already frozen for sending are never rewritten, so a retry of a message from before V3.1 goes out without the address.
 - Project-wide "plan" and "billing status" columns exist and are shown to administrators, but nothing enforces or bills against them.

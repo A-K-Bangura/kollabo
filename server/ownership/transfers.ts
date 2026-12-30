@@ -4,6 +4,7 @@ import type { OwnershipTransferDto } from '../../shared/types.js'
 import type { Database } from '../db/client.js'
 import { ownershipTransfers, projects } from '../db/schema.js'
 import { ApiError } from '../errors.js'
+import { memberHasAccess } from '../managed/credentials.js'
 import {
   assertWithinLimit,
   OWNER_SECRET_IP_POLICY,
@@ -55,6 +56,11 @@ export async function startTransfer(
     }
     const recipient = await lockActiveMember(tx, input.projectId, input.recipientMemberId)
     if (!recipient) throw new ApiError('MEMBER_NOT_FOUND')
+    // In a Managed Collabo the recipient has to be someone who can actually sign in to accept: acceptance is checked
+    // against the verified session, so a member with no personal access code could never take it.
+    if (project.mode === 'managed' && !(await memberHasAccess(tx, input.projectId, recipient.id))) {
+      throw new ApiError('CREDENTIAL_REQUIRED')
+    }
 
     const existing = await tx.query.ownershipTransfers.findFirst({
       where: and(eq(ownershipTransfers.projectId, input.projectId), eq(ownershipTransfers.status, 'pending')),

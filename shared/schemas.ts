@@ -6,6 +6,7 @@ import {
   LIMITS,
   NOTIFICATION_EVENTS,
   OWNER_ACTIONS,
+  PROJECT_MODES,
   PROJECT_STATUSES,
   TASK_PRIORITIES,
   TASK_STATUSES,
@@ -115,6 +116,8 @@ export const ownerSecretSchema = z
 
 export const createProjectSchema = z.object({
   name: projectNameSchema,
+  /** How the Collabo is run. Fixed for its whole life. */
+  mode: z.enum(PROJECT_MODES).default('collaborative'),
   creatorName: personNameSchema,
   memberNames: z.array(personNameSchema).max(LIMITS.membersPerRequest).default([]),
   /** The creator becomes the Collabo's owner and protects owner-only actions with this. */
@@ -198,7 +201,23 @@ export const adminNotificationSettingsPatchSchema = notificationSettingsPatchSch
   z.object({ reason: reasonSchema }),
 )
 
-export const createSessionSchema = z.object({ code: accessCodeSchema })
+/**
+ * What the front door accepts: a Collaborative Collabo's shared code (three groups of four) or a Managed member's
+ * personal access code (four groups of five). They are told apart by shape; anything else is a plain format error.
+ */
+export const sessionCodeSchema = z
+  .string()
+  .max(64, 'That code is too long')
+  .transform((value, ctx) => {
+    const project = normalizeAccessCode(value)
+    if (project !== null) return { kind: 'project' as const, code: project }
+    const personal = normalizeOneTimeSecret(value)
+    if (personal !== null) return { kind: 'personal' as const, code: personal }
+    ctx.issues.push({ code: 'custom', message: 'Enter a code like K7QM-2XPA-9WTH or K7QM2-XPA9W-TH4RJ-8DNCE', input: value })
+    return z.NEVER
+  })
+
+export const createSessionSchema = z.object({ code: sessionCodeSchema })
 
 /** Switch to another Collabo this browser has already joined. */
 export const switchCollaboSchema = z.object({ projectId: uuidSchema })
@@ -389,6 +408,8 @@ export const createAdminSchema = z.object({
 /** What the browser sends (before defaults and transforms are applied). */
 export type CreateProjectInput = z.input<typeof createProjectSchema>
 export type CreateTaskInput = z.input<typeof createTaskSchema>
+export type EnrollInput = z.input<typeof enrollSchema>
+export type EnrollmentUpdateInput = z.input<typeof enrollmentUpdateSchema>
 export type CreateResourceInput = z.input<typeof createResourceSchema>
 export type UpdateResourceInput = z.input<typeof updateResourceSchema>
 export type UpdateTaskInput = z.input<typeof updateTaskSchema>
@@ -445,3 +466,67 @@ export const updateResourceSchema = z
   .refine((input) => input.title !== undefined || input.url !== undefined || input.description !== undefined, {
     message: 'Nothing to change.',
   })
+
+/* -------------------------------------------------------------------------- */
+/* Public enrollment                                                          */
+/* -------------------------------------------------------------------------- */
+
+/** Random, made by the browser: names one sign-up so a retry cannot create a second member. */
+export const attemptIdSchema = z.uuid('Invalid sign-up')
+/** Random and kept by the browser: proves a retry comes from whoever made the attempt. Never stored, only its hash. */
+export const attemptSecretSchema = z.string().min(22).max(128).regex(/^[A-Za-z0-9_-]+$/, 'Invalid sign-up')
+
+export const enrollSchema = z.object({
+  attemptId: attemptIdSchema,
+  attemptSecret: attemptSecretSchema,
+  displayName: personNameSchema,
+  acceptGuidelines: z.boolean().optional(),
+})
+
+export const enrollConfirmSchema = z.object({ attemptId: attemptIdSchema, attemptSecret: attemptSecretSchema })
+
+const optionalPublicText = (label: string, max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max, `${label} must be ${max} characters or fewer`)
+    .nullable()
+    .transform((value) => (value === null || value === '' ? null : value))
+
+export const membershipLimitSchema = z
+  .number()
+  .int('Use a whole number')
+  .min(1, 'The limit must be at least 1')
+  .max(LIMITS.membershipLimitMax, `The limit can be at most ${LIMITS.membershipLimitMax}`)
+
+/**
+ * The owner changing public enrollment. Every field is optional but at least one thing must change.
+ * `action`: open (turn the link on, or reopen it), close, disable (no link at all), rotate (a new link).
+ */
+export const enrollmentUpdateSchema = z
+  .object({
+    expectedVersion: z.number().int().min(0),
+    action: z.enum(['open', 'close', 'disable', 'rotate']).optional(),
+    limit: membershipLimitSchema.nullable().optional(),
+    title: optionalPublicText('The title', LIMITS.enrollmentTitle).optional(),
+    description: optionalPublicText('The description', LIMITS.enrollmentDescription).optional(),
+    guidelines: optionalPublicText('The guidelines', LIMITS.enrollmentGuidelines).optional(),
+  })
+  .refine(
+    (input) =>
+      input.action !== undefined ||
+      input.limit !== undefined ||
+      input.title !== undefined ||
+      input.description !== undefined ||
+      input.guidelines !== undefined,
+    { message: 'Nothing to change.' },
+  )
+
+/** An administrator switching public enrollment off for a Collabo (abuse, a mistake, a request). They never turn it on. */
+export const adminEnrollmentSchema = z.object({
+  action: z.enum(['close', 'disable', 'rotate']),
+  reason: reasonSchema,
+})
+
+/** Resetting a Managed member's personal access code. An administrator must say why; the owner presents a proof instead. */
+export const credentialResetSchema = z.object({ reason: reasonSchema.optional() })

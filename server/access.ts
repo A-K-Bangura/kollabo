@@ -1,4 +1,6 @@
-import type { ActorType } from '../shared/constants.js'
+import type { ActorType, ProjectMode } from '../shared/constants.js'
+import type { ViewerDto } from '../shared/types.js'
+import type { ProofClaims } from './ownership/proof.js'
 import type { Actor, Scope } from './actors.js'
 import type { RequestContext } from './http.js'
 
@@ -27,6 +29,15 @@ export interface Access {
   actor: () => Promise<Actor>
   /** Present only for admins: record a privileged action (inside the request's transaction). */
   audit?: (entry: AuditEntry) => Promise<void>
+  /** How the Collabo is run. Administrators are not bound by it, so for them this is only information. */
+  mode?: ProjectMode
+  /** Members only: what the server decided this caller is (see ViewerDto). Absent for administrators. */
+  role?: ViewerDto['role']
+  /**
+   * Set by the router, after it verified it, for routes that need a fresh owner proof. The handler must use it up
+   * inside its own transaction (consumeProof) so the action and the use commit together.
+   */
+  proof?: ProofClaims
 }
 
 export type AccessHandler = (ctx: RequestContext, access: Access) => Promise<Response>

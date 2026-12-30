@@ -13,7 +13,10 @@ import type {
   OwnershipState,
   SetupGrantPurpose,
   TransferStatus,
+  ProjectMode,
   ProjectStatus,
+  EnrollmentClosedReason,
+  EnrollmentState,
   TaskPriority,
   TaskStatus,
 } from './constants.js'
@@ -28,6 +31,22 @@ export interface ProjectDto {
   ownerMemberId: string | null
   /** Whether the owner can use owner-only actions yet (see OWNERSHIP_STATES). */
   ownershipState: OwnershipState
+  /** Collaborative (shared code, pick your name) or Managed (a personal access code each). Fixed at creation. */
+  mode: ProjectMode
+  /** Who is asking, as the SERVER knows them. Screens use it to decide what to offer; the server enforces it regardless. */
+  viewer: ViewerDto
+}
+
+/**
+ * The caller, as far as the server can tell. In a Managed Collabo `memberId` comes from the verified session and
+ * `role` is real. In a Collaborative one nothing is verified, so `memberId` is null (the browser's own choice of
+ * name is used) and everyone is a `collaborator` who can do what Collaborative members always could.
+ */
+export interface ViewerDto {
+  memberId: string | null
+  role: 'owner' | 'participant' | 'collaborator'
+  /** May create and change tasks, resources and members. Always true in a Collaborative Collabo. */
+  canManage: boolean
 }
 
 /** One Collabo this browser has joined, as listed in the switcher. Never includes the access code. */
@@ -53,6 +72,11 @@ export interface MemberDto {
   /** True for the Collabo's one current owner. A badge, not a credential: choosing this name proves nothing. */
   isOwner: boolean
   createdAt: string
+  /**
+   * Managed Collabos, shown only to the organiser (and administrators): whether this member currently has a working
+   * personal access code. Absent for everyone else, and never a code.
+   */
+  hasAccessCode?: boolean
 }
 
 /**
@@ -213,8 +237,63 @@ export interface CreateProjectResponse {
   project: ProjectDto
   members: MemberDto[]
   creatorMemberId: string
-  /** The only time the plain access code exists: only its hash is stored. */
-  accessCode: string
+  /** The only time the plain access code exists: only its hash is stored. Null for a Managed Collabo (it has no shared code). */
+  accessCode: string | null
+  /** Managed only: each person's personal access code, shown once, creator first. Hand them out privately. */
+  credentials?: CredentialIssueDto[]
+}
+
+/** A personal access code, shown exactly once to whoever issued it. */
+export interface CredentialIssueDto {
+  memberId: string
+  name: string
+  code: string
+}
+
+/* ------------------------------------------------------------------ */
+/* Public enrollment                                                  */
+/* ------------------------------------------------------------------ */
+
+/** What the owner sees and controls. The `token` is the public link's secret half: show it to the owner only. */
+export interface EnrollmentDto {
+  /** False until the owner first sets anything up (every Collabo before V3.2). */
+  configured: boolean
+  state: EnrollmentState
+  /** What a visitor would be told right now. */
+  status: 'open' | 'closed' | 'full' | 'disabled'
+  closedReason: EnrollmentClosedReason | null
+  /** Maximum ACTIVE members, the organiser included. Null means no limit. */
+  limit: number | null
+  /** Active members now. */
+  active: number
+  /** Places left, or null when there is no limit. */
+  remaining: number | null
+  /** The public link's token (`/join/<token>`), or null while disabled. */
+  token: string | null
+  title: string | null
+  description: string | null
+  guidelines: string | null
+  version: number
+}
+
+/** What anyone with the link may see. Never a name, a task, a resource or a code. */
+export interface PublicEnrollmentDto {
+  /** `unavailable` covers a wrong, rotated or switched-off link, a suspended Collabo, and anything else: they look identical. */
+  status: 'open' | 'closed' | 'full' | 'unavailable'
+  name?: string
+  description?: string | null
+  guidelines?: string | null
+  remaining?: number | null
+  mode?: ProjectMode
+}
+
+export interface EnrollResponse {
+  project: ProjectDto
+  member: MemberDto
+  /** Managed only: the personal access code, shown once (or again within a few minutes if this is a retry of the same sign-up). */
+  credential: { code: string } | null
+  /** True when this was a retry and the code can no longer be shown: the person is in, but needs the organiser for a new one. */
+  credentialUnavailable: boolean
 }
 
 /* ------------------------------------------------------------------ */
@@ -258,6 +337,9 @@ export interface AdminProjectSummaryDto {
   activeMembers: number
   tasks: number
   openTasks: number
+  mode: ProjectMode
+  /** Null until the owner has set up public enrollment or a limit. */
+  enrollment: { status: EnrollmentDto['status']; limit: number | null } | null
 }
 
 export interface Paged<T> {

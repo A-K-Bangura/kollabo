@@ -200,3 +200,29 @@ describe('session cookie', () => {
     expect(readWallet(request)).toEqual(emptyWallet())
   })
 })
+
+describe('a Managed entry carries a signed member scope', () => {
+  const M = '99999999-9999-4999-8999-999999999999'
+
+  it('round-trips the member and credential epoch, next to ordinary entries', () => {
+    const wallet = withCollabo(withCollabo(emptyWallet(), A, 3), B, 1, undefined, { memberId: M, credentialVersion: 4 })
+    const read = verifyWallet(signWallet(wallet))!
+    expect(read.entries.find((entry) => entry.projectId === B)).toMatchObject({ memberId: M, credentialVersion: 4 })
+    expect(read.entries.find((entry) => entry.projectId === A)).not.toHaveProperty('memberId')
+  })
+
+  it('cannot be edited without the signature failing', () => {
+    const token = signWallet(withCollabo(emptyWallet(), A, 1, undefined, { memberId: M, credentialVersion: 1 }))
+    const [payload, signature] = token.split('.')
+    const edited = JSON.parse(Buffer.from(payload!, 'base64url').toString('utf8')) as { w: unknown[][] }
+    edited.w[0]![3] = '00000000-0000-4000-8000-000000000000'
+    expect(verifyWallet(`${Buffer.from(JSON.stringify(edited)).toString('base64url')}.${signature}`)).toBeNull()
+  })
+
+  it('still reads a cookie made before Managed existed', () => {
+    const old = Buffer.from(JSON.stringify({ a: A, w: [[A, 2, Math.floor((Date.now() + 1000 * 60 * 60) / 1000)]] })).toString('base64url')
+    const signed = signWallet({ active: A, entries: [{ projectId: A, version: 2, expiresAt: Date.now() + 1000 * 60 * 60 }] })
+    expect(signed.split('.')[0]).toBe(old)
+    expect(verifyWallet(signed)!.entries[0]).toMatchObject({ projectId: A, version: 2 })
+  })
+})

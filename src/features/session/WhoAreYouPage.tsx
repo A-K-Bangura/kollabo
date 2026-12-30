@@ -3,7 +3,7 @@ import { personNameSchema } from '@shared/schemas'
 import { Search, UserPlus } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { useNavigate } from 'react-router'
+import { Navigate, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { Avatar } from '@/components/ui/Avatar'
 import { Button } from '@/components/ui/Button'
@@ -51,7 +51,7 @@ export function WhoAreYouPage() {
 
   const addMe = form.handleSubmit(({ name }) => {
     add.mutate(name, {
-      onSuccess: (member) => {
+      onSuccess: ({ member }) => {
         setPicked(member.id)
         setAdding(false)
         form.reset()
@@ -64,6 +64,9 @@ export function WhoAreYouPage() {
     selectMember(project.id, chosen)
     void navigate('/today', { replace: true })
   }
+
+  // A Managed Collabo already knows who you are from your access code: there is nothing to pick.
+  if (project.mode === 'managed') return <Navigate to="/today" replace />
 
   return (
     <main className="mx-auto min-h-dvh w-full max-w-md px-6 py-12">
